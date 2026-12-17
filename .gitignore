@@ -1,0 +1,14 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env.*.local
+storage/pdfs/
+*.log
+.DS_Store
+
+# 其他本機建置與私有檔案（兩個版本共用）
+build/
+data/pdfs/
+tsconfig.tsbuildinfo

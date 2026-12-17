@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: "PingFang TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+  --color-campus-navy: #1E3A5F;
+  --color-campus-navy-dark: #152A45;
+  --color-campus-ink: #111827;
+  --color-campus-paper: #F7F8FA;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #F7F8FA;
+  color: #111827;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Dedicated A4 Exam Printing Rules */
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+#exam-print-root {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 210mm !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Hide all application chrome when printing selected exam canvases */
+  body.is-printing-exam > *:not(#exam-print-root),
+  .print-hide,
+  header,
+  nav,
+  footer {
+    display: none !important;
+  }
+
+  #exam-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  #exam-print-root .print-page-sheet {
+    width: 210mm;
+    height: 297mm;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    page-break-after: always;
+    break-after: page;
+    overflow: hidden;
+    background: #ffffff;
+  }
+
+  #exam-print-root .print-page-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  #exam-print-root .print-page-sheet img {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+  }
+
+  #exam-print-root.print-grayscale .print-page-sheet img {
+    filter: grayscale(100%) contrast(1.12);
+  }
+}
