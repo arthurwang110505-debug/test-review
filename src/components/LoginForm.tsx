@@ -4,11 +4,9 @@ import React, { useState } from "react";
 import { AlertCircle, Loader2, Mail } from "lucide-react";
 
 export function LoginForm({
-  allowedEmailDomain,
   initialError,
   nextPath,
 }: {
-  allowedEmailDomain: string;
   initialError: string | null;
   nextPath: string;
 }) {
@@ -32,7 +30,7 @@ export function LoginForm({
         error?: string;
       };
       if (!res.ok || !data.ok) {
-        setError(data.error || "登入失敗，請確認 Email 是否以學校網域結尾。");
+        setError(data.error || "登入失敗，請確認是否為學校 Email。");
         setSubmitting(false);
         return;
       }
@@ -80,12 +78,12 @@ export function LoginForm({
               autoFocus
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder={`name@${allowedEmailDomain}`}
+              placeholder="學校 Email"
               className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:border-[#1E3A5F] focus:ring-2 focus:ring-[#1E3A5F]/15 text-sm text-slate-900 outline-none transition"
             />
           </div>
           <p className="text-[11px] text-slate-400 mt-1.5">
-            僅限以 @{allowedEmailDomain} 結尾的學校 Email，無需密碼。
+            輸入學校 Email 即可，無需密碼。
           </p>
         </div>
 

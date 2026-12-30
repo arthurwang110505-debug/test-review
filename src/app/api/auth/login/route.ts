@@ -7,12 +7,11 @@ import {
   logActivity,
   normalizeEmail,
 } from "@/lib/auth";
-import { config } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
 const loginSchema = z.object({
-  email: z.string().trim().min(1, "請輸入學校 Email").email("Email 格式不正確，請輸入完整信箱，例 name@st.fhjh.tp.edu.tw"),
+  email: z.string().trim().min(1, "請輸入學校 Email").email("Email 格式不正確，請輸入完整的學校 Email。"),
   next: z.string().optional(),
 });
 
@@ -78,7 +77,7 @@ export async function POST(req: Request) {
     });
     return fail(
       "domain_mismatch",
-      `登入遭拒絕：僅限以 @${config.allowedEmailDomain} 結尾的學校 Email 登入。`,
+      "登入遭拒絕：僅限學校 Email 登入，請使用學校帳號再試。",
       403
     );
   }

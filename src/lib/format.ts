@@ -213,8 +213,8 @@ export function getActionLabel(action: string): string {
 
 export const AUTH_ERROR_MESSAGES: Record<string, string> = {
   domain_mismatch:
-    "登入遭拒絕：僅限以 @st.fhjh.tp.edu.tw 結尾的學校 Email 登入，請輸入正確的學校 Email。",
-  invalid_email: "Email 格式不正確，請輸入完整的學校 Email（例如 name@st.fhjh.tp.edu.tw）。",
+    "登入遭拒絕：僅限學校 Email 登入，請使用學校帳號再試。",
+  invalid_email: "Email 格式不正確，請輸入完整的學校 Email。",
   forbidden: "僅限網站製作者可使用此功能；一般使用者投稿考古題請改用 Google 表單。",
 };
 
