@@ -18,7 +18,6 @@ import {
   favorites,
   grades,
   subjects,
-  users,
 } from "@/db/schema";
 
 export type ExamListItem = {
@@ -43,7 +42,7 @@ export type ExamListItem = {
   schoolClass: { id: number; name: string } | null;
   subject: { id: number; name: string; color: string; code: string | null };
   category: { id: number; name: string };
-  uploader: { id: string; name: string } | null;
+  uploader: { email: string } | null;
   isFavorited: boolean;
 };
 
@@ -142,7 +141,7 @@ export type ExamSearchParams = {
   sort?: "newest" | "updated" | "popular" | "year_desc" | "year_asc";
   page?: number;
   pageSize?: number;
-  userId?: string;
+  email?: string;
 };
 
 export async function queryExams(params: ExamSearchParams): Promise<{
@@ -248,14 +247,13 @@ export async function queryExams(params: ExamSearchParams): Promise<{
           code: subjects.code,
         },
         category: { id: examCategories.id, name: examCategories.name },
-        uploader: { id: users.id, name: users.name },
+        uploaderEmail: exams.uploaderEmail,
       })
       .from(exams)
       .innerJoin(grades, eq(exams.gradeId, grades.id))
       .innerJoin(subjects, eq(exams.subjectId, subjects.id))
       .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
       .leftJoin(classes, eq(exams.classId, classes.id))
-      .leftJoin(users, eq(exams.uploaderId, users.id))
       .where(whereClause)
       .orderBy(...orderByClauses)
       .limit(pageSize)
@@ -265,14 +263,14 @@ export async function queryExams(params: ExamSearchParams): Promise<{
   const total = countResult[0]?.count ?? 0;
 
   let favSet = new Set<string>();
-  if (params.userId && rows.length > 0) {
+  if (params.email && rows.length > 0) {
     const examIds = rows.map((r) => r.exam.id);
     const favRows = await db
       .select({ examId: favorites.examId })
       .from(favorites)
       .where(
         and(
-          eq(favorites.userId, params.userId),
+          eq(favorites.email, params.email),
           inArray(favorites.examId, examIds)
         )
       );
@@ -301,7 +299,7 @@ export async function queryExams(params: ExamSearchParams): Promise<{
     schoolClass: r.schoolClass?.id ? r.schoolClass : null,
     subject: r.subject,
     category: r.category,
-    uploader: r.uploader?.id ? r.uploader : null,
+    uploader: r.uploaderEmail ? { email: r.uploaderEmail } : null,
     isFavorited: favSet.has(r.exam.id),
   }));
 
@@ -316,7 +314,7 @@ export async function queryExams(params: ExamSearchParams): Promise<{
 
 export async function getExamById(
   id: string,
-  options: { userId?: string; includeHidden?: boolean } = {}
+  options: { email?: string; includeHidden?: boolean } = {}
 ): Promise<ExamListItem | null> {
   const rows = await db
     .select({
@@ -330,14 +328,13 @@ export async function getExamById(
         code: subjects.code,
       },
       category: { id: examCategories.id, name: examCategories.name },
-      uploader: { id: users.id, name: users.name },
+      uploaderEmail: exams.uploaderEmail,
     })
     .from(exams)
     .innerJoin(grades, eq(exams.gradeId, grades.id))
     .innerJoin(subjects, eq(exams.subjectId, subjects.id))
     .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
     .leftJoin(classes, eq(exams.classId, classes.id))
-    .leftJoin(users, eq(exams.uploaderId, users.id))
     .where(eq(exams.id, id))
     .limit(1);
 
@@ -346,12 +343,12 @@ export async function getExamById(
   if (!r.exam.isVisible && !options.includeHidden) return null;
 
   let isFavorited = false;
-  if (options.userId) {
+  if (options.email) {
     const fav = await db
       .select({ id: favorites.id })
       .from(favorites)
       .where(
-        and(eq(favorites.userId, options.userId), eq(favorites.examId, r.exam.id))
+        and(eq(favorites.email, options.email), eq(favorites.examId, r.exam.id))
       )
       .limit(1);
     isFavorited = fav.length > 0;
@@ -379,7 +376,7 @@ export async function getExamById(
     schoolClass: r.schoolClass?.id ? r.schoolClass : null,
     subject: r.subject,
     category: r.category,
-    uploader: r.uploader?.id ? r.uploader : null,
+    uploader: r.uploaderEmail ? { email: r.uploaderEmail } : null,
     isFavorited,
   };
 }

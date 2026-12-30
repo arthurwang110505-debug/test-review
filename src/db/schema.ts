@@ -12,60 +12,13 @@ import {
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
-export const users = pgTable(
-  "users",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    email: text("email").notNull().unique(),
-    name: text("name").notNull(),
-    avatarUrl: text("avatar_url"),
-    role: text("role", { enum: ["student", "admin"] })
-      .notNull()
-      .default("student"),
-    authProvider: text("auth_provider", {
-      enum: ["google", "local", "preview", "oidc"],
-    })
-      .notNull()
-      .default("google"),
-    providerId: text("provider_id"),
-    passwordHash: text("password_hash"),
-    emailVerified: boolean("email_verified").notNull().default(false),
-    isActive: boolean("is_active").notNull().default(true),
-    department: text("department"),
-    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (table) => [
-    index("users_role_idx").on(table.role),
-    index("users_is_active_idx").on(table.isActive),
-  ]
-);
-
-export const sessions = pgTable(
-  "sessions",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    tokenHash: text("token_hash").notNull().unique(),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    ipAddress: text("ip_address"),
-    userAgent: text("user_agent"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (table) => [
-    index("sessions_user_id_idx").on(table.userId),
-    index("sessions_expires_at_idx").on(table.expiresAt),
-  ]
-);
+/**
+ * 資料結構（已簡化）：
+ * - 已刪除 users / sessions 資料表：平台不再有帳號、密碼或登入 session。
+ * - 登入僅靠 Cookie 內的 Email（`@st.fhjh.tp.edu.tw`），
+ *   因此收藏 / 下載紀錄改以 `email` 字串欄位區分使用者。
+ * - 考古題由網站製作者統一上傳，`uploader_email` 只記錄上傳者 Email。
+ */
 
 export const grades = pgTable("grades", {
   id: serial("id").primaryKey(),
@@ -165,9 +118,8 @@ export const exams = pgTable(
     hasAnswer: boolean("has_answer").notNull().default(false),
     pageCount: integer("page_count").notNull().default(1),
     answerPageCount: integer("answer_page_count").notNull().default(0),
-    uploaderId: uuid("uploader_id").references(() => users.id, {
-      onDelete: "set null",
-    }),
+    /** 上傳者 Email（網站製作者；一般使用者投稿透過 Google 表單審核後再上傳） */
+    uploaderEmail: text("uploader_email"),
     downloadCount: integer("download_count").notNull().default(0),
     viewCount: integer("view_count").notNull().default(0),
     isVisible: boolean("is_visible").notNull().default(true),
@@ -191,9 +143,8 @@ export const favorites = pgTable(
   "favorites",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    /** 使用者 Email（登入時輸入的 @st.fhjh.tp.edu.tw 信箱） */
+    email: text("email").notNull(),
     examId: uuid("exam_id")
       .notNull()
       .references(() => exams.id, { onDelete: "cascade" }),
@@ -202,8 +153,8 @@ export const favorites = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("favorites_user_exam_uidx").on(table.userId, table.examId),
-    index("favorites_user_id_idx").on(table.userId),
+    uniqueIndex("favorites_email_exam_uidx").on(table.email, table.examId),
+    index("favorites_email_idx").on(table.email),
   ]
 );
 
@@ -211,9 +162,8 @@ export const downloads = pgTable(
   "downloads",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    /** 使用者 Email（登入時輸入的 @st.fhjh.tp.edu.tw 信箱） */
+    email: text("email").notNull(),
     examId: uuid("exam_id")
       .notNull()
       .references(() => exams.id, { onDelete: "cascade" }),
@@ -225,7 +175,7 @@ export const downloads = pgTable(
       .defaultNow(),
   },
   (table) => [
-    index("downloads_user_id_idx").on(table.userId, table.downloadedAt),
+    index("downloads_email_idx").on(table.email, table.downloadedAt),
     index("downloads_exam_id_idx").on(table.examId),
   ]
 );
@@ -234,9 +184,8 @@ export const activityLogs = pgTable(
   "activity_logs",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    userId: uuid("user_id").references(() => users.id, {
-      onDelete: "set null",
-    }),
+    /** 操作者 Email（未登入遭拒絕時為 null） */
+    email: text("email"),
     action: text("action").notNull(),
     targetType: text("target_type"),
     targetId: text("target_id"),
@@ -248,19 +197,11 @@ export const activityLogs = pgTable(
   },
   (table) => [
     index("activity_logs_created_idx").on(table.createdAt),
-    index("activity_logs_user_idx").on(table.userId),
+    index("activity_logs_email_idx").on(table.email),
   ]
 );
 
 // Relations
-export const usersRelations = relations(users, ({ many }) => ({
-  sessions: many(sessions),
-  uploadedExams: many(exams),
-  favorites: many(favorites),
-  downloads: many(downloads),
-  activityLogs: many(activityLogs),
-}));
-
 export const gradesRelations = relations(grades, ({ many }) => ({
   classes: many(classes),
   exams: many(exams),
@@ -293,26 +234,23 @@ export const examsRelations = relations(exams, ({ one, many }) => ({
     fields: [exams.categoryId],
     references: [examCategories.id],
   }),
-  uploader: one(users, { fields: [exams.uploaderId], references: [users.id] }),
   favorites: many(favorites),
   downloads: many(downloads),
 }));
 
 export const favoritesRelations = relations(favorites, ({ one }) => ({
-  user: one(users, { fields: [favorites.userId], references: [users.id] }),
   exam: one(exams, { fields: [favorites.examId], references: [exams.id] }),
 }));
 
 export const downloadsRelations = relations(downloads, ({ one }) => ({
-  user: one(users, { fields: [downloads.userId], references: [users.id] }),
   exam: one(exams, { fields: [downloads.examId], references: [exams.id] }),
 }));
 
-export type UserRecord = typeof users.$inferSelect;
-export type SafeUser = Omit<UserRecord, "passwordHash">;
 export type ExamRecord = typeof exams.$inferSelect;
 export type GradeRecord = typeof grades.$inferSelect;
 export type ClassRecord = typeof classes.$inferSelect;
 export type SubjectRecord = typeof subjects.$inferSelect;
 export type ExamCategoryRecord = typeof examCategories.$inferSelect;
 export type AcademicYearRecord = typeof academicYears.$inferSelect;
+export type FavoriteRecord = typeof favorites.$inferSelect;
+export type DownloadRecord = typeof downloads.$inferSelect;

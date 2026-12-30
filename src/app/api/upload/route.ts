@@ -2,10 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
 import { exams } from "@/db/schema";
-import { logActivity, requireApiAdmin } from "@/lib/auth";
+import { logActivity, requireApiAuthor } from "@/lib/auth";
 import { config } from "@/lib/config";
 import { getPdfPageCount } from "@/lib/pdf-utils";
-import { queryExams } from "@/lib/queries";
 import {
   generatePdfStorageKey,
   getStorage,
@@ -14,35 +13,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
-function parsePositiveInt(val: string | null): number | undefined {
-  if (!val) return undefined;
-  const n = Number(val);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
-}
-
-export async function GET(req: Request) {
-  const { user, error } = await requireApiAdmin();
-  if (error) return error;
-
-  const sp = new URL(req.url).searchParams;
-  const vis = sp.get("visibility");
-  const result = await queryExams({
-    q: sp.get("q") || undefined,
-    gradeId: parsePositiveInt(sp.get("gradeId")),
-    subjectId: parsePositiveInt(sp.get("subjectId")),
-    categoryId: parsePositiveInt(sp.get("categoryId")),
-    academicYear: parsePositiveInt(sp.get("academicYear")),
-    includeHidden: true,
-    visibility: vis === "visible" || vis === "hidden" ? vis : "all",
-    sort: (sp.get("sort") as "newest" | "updated" | "popular") || "newest",
-    page: parsePositiveInt(sp.get("page")) ?? 1,
-    pageSize: parsePositiveInt(sp.get("pageSize")) ?? 15,
-    userId: user.id,
-  });
-
-  return NextResponse.json(result);
-}
-
+/**
+ * 考古題上傳 API（僅網站製作者）。
+ * 平台無後台：此端點不會出現在任何選單中，只有輸入 AUTHOR_EMAIL 登入的
+ * 網站製作者能呼叫；一般使用者投稿請改用 Google 表單。
+ */
 const createMetaSchema = z.object({
   title: z.string().trim().min(2, "請輸入至少 2 字的考卷名稱").max(200),
   description: z.string().trim().max(2000).optional(),
@@ -63,7 +38,7 @@ const createMetaSchema = z.object({
 });
 
 export async function POST(req: Request) {
-  const { user, error } = await requireApiAdmin();
+  const { email, error } = await requireApiAuthor();
   if (error) return error;
 
   let formData: FormData;
@@ -166,14 +141,14 @@ export async function POST(req: Request) {
         hasAnswer: Boolean(aKey),
         pageCount: qPages,
         answerPageCount: aPages,
-        uploaderId: user.id,
+        uploaderEmail: email,
         isVisible: parsed.data.isVisible,
       })
       .returning();
 
     const created = inserted[0];
     await logActivity({
-      userId: user.id,
+      email,
       action: "exam.create",
       targetType: "exam",
       targetId: created.id,
@@ -185,7 +160,7 @@ export async function POST(req: Request) {
   } catch (err) {
     await storage.deleteObject(qKey);
     if (aKey) await storage.deleteObject(aKey);
-    console.error("[admin/exams POST]", err);
+    console.error("[upload POST]", err);
     return NextResponse.json(
       { error: "儲存考古題資料失敗，請確認所選分類有效。" },
       { status: 400 }

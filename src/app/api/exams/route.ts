@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiEmail } from "@/lib/auth";
 import { queryExams } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
@@ -11,20 +11,13 @@ function parsePositiveInt(val: string | null): number | undefined {
 }
 
 export async function GET(req: Request) {
-  const { user, error } = await requireApiUser();
+  const { email, error } = await requireApiEmail();
   if (error) return error;
 
   const url = new URL(req.url);
   const sp = url.searchParams;
 
-  const includeHidden =
-    user.role === "admin" && sp.get("includeHidden") === "true";
-  const visibilityParam = sp.get("visibility");
-  const visibility =
-    visibilityParam === "visible" || visibilityParam === "hidden"
-      ? visibilityParam
-      : "all";
-
+  // 無後台、無管理員權限：一般登入者一律只能查詢已公開考卷。
   const sortParam = sp.get("sort");
   const sort =
     sortParam === "updated" ||
@@ -44,12 +37,10 @@ export async function GET(req: Request) {
     academicYear: parsePositiveInt(sp.get("academicYear")),
     semester: sp.get("semester") || undefined,
     hasAnswer: sp.get("hasAnswer") === "true",
-    includeHidden,
-    visibility,
     sort,
     page: parsePositiveInt(sp.get("page")) ?? 1,
     pageSize: parsePositiveInt(sp.get("pageSize")) ?? 12,
-    userId: user.id,
+    email,
   });
 
   return NextResponse.json(result);

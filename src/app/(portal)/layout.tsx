@@ -1,5 +1,5 @@
 import React from "react";
-import { requirePageUser } from "@/lib/auth";
+import { isAuthorEmail, requirePageEmail } from "@/lib/auth";
 import { config } from "@/lib/config";
 import { AppShell } from "@/components/AppShell";
 
@@ -10,21 +10,17 @@ export default async function PortalLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const user = await requirePageUser();
+  const email = await requirePageEmail();
 
   return (
     <AppShell
       user={{
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        avatarUrl: user.avatarUrl,
-        role: user.role,
-        authProvider: user.authProvider,
-        department: user.department,
+        email,
+        isAuthor: isAuthorEmail(email),
       }}
       schoolName={config.schoolName}
       siteTitle={config.siteTitle}
+      uploadFormUrl={config.uploadFormUrl}
     >
       {children}
     </AppShell>

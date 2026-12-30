@@ -1,24 +1,18 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import { users } from "@/db/schema";
 import {
-  attachSessionCookie,
-  createSessionRecord,
+  attachEmailCookie,
   getPublicOrigin,
   isAllowedSchoolEmail,
   logActivity,
-  toSafeUser,
-  verifyPassword,
+  normalizeEmail,
 } from "@/lib/auth";
 import { config } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
 const loginSchema = z.object({
-  email: z.string().trim().email("請輸入有效的學校 Email 格式"),
-  password: z.string().min(1, "請輸入密碼"),
+  email: z.string().trim().min(1, "請輸入學校 Email").email("Email 格式不正確，請輸入完整信箱，例 name@st.fhjh.tp.edu.tw"),
   next: z.string().optional(),
 });
 
@@ -30,6 +24,10 @@ function safeRedirectPath(nextPath?: string): string {
   return "/";
 }
 
+/**
+ * 唯一登入方式：輸入 Email → 核對是否以 `@st.fhjh.tp.edu.tw` 結尾。
+ * 不需密碼、不查資料庫帳號、無 Google OAuth；通過後寫入簽名 Email Cookie。
+ */
 export async function POST(req: Request) {
   const contentType = req.headers.get("content-type") || "";
   const isJson = contentType.includes("application/json");
@@ -45,10 +43,6 @@ export async function POST(req: Request) {
     );
   };
 
-  if (!config.enableLocalAuth) {
-    return fail("local_auth_disabled", "本平台目前僅開放學校 Google 帳號登入。", 403);
-  }
-
   let rawBody: Record<string, unknown>;
   try {
     if (isJson) {
@@ -57,91 +51,43 @@ export async function POST(req: Request) {
       const fd = await req.formData();
       rawBody = {
         email: String(fd.get("email") || ""),
-        password: String(fd.get("password") || ""),
         next: String(fd.get("next") || ""),
       };
     }
   } catch {
-    return fail("invalid_credentials", "無效的登入請求格式。", 400);
+    return fail("invalid_email", "無效的登入請求格式，請重新輸入 Email。", 400);
   }
 
   const parsed = loginSchema.safeParse(rawBody);
   if (!parsed.success) {
     return fail(
-      "invalid_credentials",
-      parsed.error.issues[0]?.message || "請填寫有效的帳號與密碼。",
+      "invalid_email",
+      parsed.error.issues[0]?.message || "請輸入有效的學校 Email。",
       400
     );
   }
 
-  const email = parsed.data.email.toLowerCase();
-  const { password } = parsed.data;
+  const email = normalizeEmail(parsed.data.email);
 
-  // Strict backend domain validation
+  // 核心核對：必須以 @st.fhjh.tp.edu.tw 結尾
   if (!isAllowedSchoolEmail(email)) {
     await logActivity({
       action: "auth.login.rejected",
-      metadata: { email, reason: "domain_mismatch", provider: "local" },
+      metadata: { email, reason: "domain_mismatch" },
       reqHeaders: req.headers,
     });
     return fail(
       "domain_mismatch",
-      `僅限 @${config.allowedDomains.join("、@")} 網域之學校帳號登入。`,
+      `登入遭拒絕：僅限以 @${config.allowedEmailDomain} 結尾的學校 Email 登入。`,
       403
     );
   }
 
-  const rows = await db
-    .select()
-    .from(users)
-    .where(eq(users.email, email))
-    .limit(1);
-  const user = rows[0];
-
-  if (!user || !user.passwordHash) {
-    await logActivity({
-      action: "auth.login.rejected",
-      metadata: { email, reason: "invalid_credentials", provider: "local" },
-      reqHeaders: req.headers,
-    });
-    return fail("invalid_credentials", "帳號或密碼錯誤，請確認後重新輸入。", 401);
-  }
-
-  if (!user.isActive) {
-    await logActivity({
-      userId: user.id,
-      action: "auth.login.rejected",
-      metadata: { email, reason: "account_disabled", provider: "local" },
-      reqHeaders: req.headers,
-    });
-    return fail("account_disabled", "此帳號已被管理員停用。", 403);
-  }
-
-  const valid = await verifyPassword(password, user.passwordHash);
-  if (!valid) {
-    await logActivity({
-      userId: user.id,
-      action: "auth.login.rejected",
-      metadata: { email, reason: "wrong_password", provider: "local" },
-      reqHeaders: req.headers,
-    });
-    return fail("invalid_credentials", "帳號或密碼錯誤，請確認後重新輸入。", 401);
-  }
-
-  const { rawToken, expiresAt } = await createSessionRecord(user.id, req.headers);
-  await logActivity({
-    userId: user.id,
-    action: "auth.login.local",
-    targetType: "user",
-    targetId: user.id,
-    reqHeaders: req.headers,
-  });
-
   const redirectTo = safeRedirectPath(parsed.data.next);
   const res = isJson
-    ? NextResponse.json({ ok: true, user: toSafeUser(user), redirectTo })
+    ? NextResponse.json({ ok: true, email, redirectTo })
     : NextResponse.redirect(new URL(redirectTo, origin), 303);
 
-  attachSessionCookie(res, rawToken, expiresAt, req.headers);
+  attachEmailCookie(res, email, req.headers);
   return res;
 }

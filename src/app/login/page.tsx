@@ -1,14 +1,8 @@
 import React from "react";
 import { redirect } from "next/navigation";
-import {
-  ArrowRight,
-  Eye,
-  FileCheck2,
-  Printer,
-  ShieldCheck,
-} from "lucide-react";
-import { getCurrentUser } from "@/lib/auth";
-import { config, isGoogleOAuthConfigured } from "@/lib/config";
+import { FileCheck2, Printer, ShieldCheck } from "lucide-react";
+import { getCurrentEmail } from "@/lib/auth";
+import { config } from "@/lib/config";
 import { AUTH_ERROR_MESSAGES } from "@/lib/format";
 import { BrandLogo } from "@/components/BrandLogo";
 import { LoginForm } from "@/components/LoginForm";
@@ -20,8 +14,8 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ error?: string; next?: string }>;
 }) {
-  const user = await getCurrentUser();
-  if (user) {
+  const email = await getCurrentEmail();
+  if (email) {
     redirect("/");
   }
 
@@ -106,56 +100,28 @@ export default async function LoginPage({
         <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200/90 shadow-sm p-6 sm:p-8">
           <div className="mb-6">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 text-[#1E3A5F] border border-blue-100 text-xs font-medium mb-3">
-              限{" "}
-              {config.allowedDomains.map((d) => `@${d}`).join(" / ")}{" "}
-              帳號登入
+              限 @{config.allowedEmailDomain} 學校 Email 登入
             </div>
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-              師生身分驗證
+              輸入學校 Email 進入
             </h2>
             <p className="text-sm text-slate-500 mt-1">
-              請登入您的學校帳號以瀏覽、下載與列印歷屆試題。
+              請輸入以 @{config.allowedEmailDomain} 結尾的學校 Email，即可瀏覽、下載與列印歷屆試題（無需密碼）。
             </p>
           </div>
 
           <LoginForm
-            allowedDomains={config.allowedDomains}
-            enableLocalAuth={config.enableLocalAuth}
-            enablePreviewEntry={config.enablePreviewEntry}
-            googleConfigured={isGoogleOAuthConfigured()}
+            allowedEmailDomain={config.allowedEmailDomain}
             initialError={initialError}
             nextPath={nextPath}
           />
 
           <p className="mt-6 text-[11px] text-slate-400 leading-relaxed text-center">
-            系統將於後端嚴格驗證 Email 網域與驗證狀態。非本校網域帳號（例如一般個人 Gmail）將一律拒絕存取。
+            系統只核對 Email 是否以 @{config.allowedEmailDomain} 結尾，不需密碼、也不建立帳號；非本校網域（例如一般個人 Gmail）將一律拒絕存取。
           </p>
         </div>
       </div>
 
-      {/* =====================================================================
-          臨時測試預覽入口（位於登入頁右下角）
-          正式上線前：可設環境變數 ENABLE_PREVIEW_ENTRY=false 或直接刪除此區塊
-          採用原生 HTML POST 表單，不依賴前端 hydration，確保點擊必定有效進入！
-         ===================================================================== */}
-      {config.enablePreviewEntry && (
-        <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-[100]">
-          <form action="/api/auth/preview" method="POST">
-            <button
-              type="submit"
-              data-testid="quick-preview-btn"
-              className="group inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white hover:bg-[#1E3A5F] text-slate-800 hover:text-white border border-slate-300 hover:border-[#1E3A5F] shadow-lg shadow-slate-900/15 text-xs sm:text-sm font-semibold transition-all cursor-pointer active:scale-[0.98]"
-            >
-              <Eye className="h-4 w-4 text-amber-600 group-hover:text-amber-300 shrink-0" />
-              <span>快速預覽考古題</span>
-              <span className="hidden sm:inline text-[11px] font-normal text-slate-500 group-hover:text-blue-100">
-                （測試免登入）
-              </span>
-              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 shrink-0" />
-            </button>
-          </form>
-        </div>
-      )}
     </div>
   );
 }

@@ -1,7 +1,6 @@
 import "dotenv/config";
 import fs from "node:fs/promises";
 import path from "node:path";
-import bcrypt from "bcryptjs";
 import { PDFDocument, rgb, StandardFonts, type PDFFont } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { eq, sql } from "drizzle-orm";
@@ -16,7 +15,6 @@ import {
   favorites,
   grades,
   subjects,
-  users,
 } from "./schema";
 
 const STORAGE_DIR = path.resolve(
@@ -718,7 +716,7 @@ const SAMPLE_EXAMS = [
     downloadCount: 0,
     daysAgo: 0,
     isVisible: false,
-    questions: ["（本試卷目前為隱藏待審核狀態，僅管理員於後台可見。）"],
+    questions: ["（本試卷目前為隱藏待審核狀態，尚未公開顯示。）"],
     answers: [],
   },
 ];
@@ -739,60 +737,10 @@ async function main() {
     console.warn("⚠ RLS SQL 套用提示：", (err as Error).message);
   }
 
-  // 2. Seed Users (Admin, Student, Preview)
-  const adminHash = await bcrypt.hash("Admin@1234", 12);
-  const studentHash = await bcrypt.hash("Student@1234", 12);
-
-  await db
-    .insert(users)
-    .values([
-      {
-        email: "admin@school.edu.tw",
-        name: "林教務（管理員）",
-        role: "admin",
-        authProvider: "local",
-        passwordHash: adminHash,
-        emailVerified: true,
-        isActive: true,
-        department: "教務處試務組",
-      },
-      {
-        email: "teacher.chen@school.edu.tw",
-        name: "陳怡君 老師",
-        role: "admin",
-        authProvider: "local",
-        passwordHash: adminHash,
-        emailVerified: true,
-        isActive: true,
-        department: "數學科教學研究會",
-      },
-      {
-        email: "student@school.edu.tw",
-        name: "王小明",
-        role: "student",
-        authProvider: "local",
-        passwordHash: studentHash,
-        emailVerified: true,
-        isActive: true,
-        department: "高二忠班",
-      },
-      {
-        email: "preview@school.edu.tw",
-        name: "預覽訪客",
-        role: "student",
-        authProvider: "preview",
-        passwordHash: null,
-        emailVerified: true,
-        isActive: true,
-        department: "測試預覽模式",
-      },
-    ])
-    .onConflictDoNothing({ target: users.email });
-
-  const allUsers = await db.select().from(users);
-  const adminUser = allUsers.find((u) => u.email === "admin@school.edu.tw")!;
-  const studentUser = allUsers.find((u) => u.email === "student@school.edu.tw")!;
-  const previewUser = allUsers.find((u) => u.email === "preview@school.edu.tw")!;
+  // 2. 登入不建立帳號：僅以 Email 字串區分收藏 / 下載（@st.fhjh.tp.edu.tw）
+  const AUTHOR_EMAIL_SEED = (process.env.AUTHOR_EMAIL || "author@st.fhjh.tp.edu.tw").trim().toLowerCase();
+  const DEMO_EMAIL = "student@st.fhjh.tp.edu.tw";
+  const DEMO_EMAIL_2 = "another@st.fhjh.tp.edu.tw";
 
   // 3. Seed Grades
   const gradeSeeds = [
@@ -959,7 +907,7 @@ async function main() {
       hasAnswer: item.hasAnswer,
       pageCount: item.pageCount,
       answerPageCount: item.answerPageCount,
-      uploaderId: adminUser.id,
+      uploaderEmail: AUTHOR_EMAIL_SEED,
       downloadCount: item.downloadCount,
       viewCount: item.downloadCount * 2 + 31,
       isVisible: item.isVisible ?? true,
@@ -969,7 +917,7 @@ async function main() {
     createdCount++;
   }
 
-  // 9. Seed sample favorites & downloads for student & preview user (idempotent)
+  // 9. Seed sample favorites & downloads for demo emails (idempotent)
   const visibleExams = await db
     .select()
     .from(exams)
@@ -980,12 +928,12 @@ async function main() {
     await db
       .insert(favorites)
       .values([
-        { userId: studentUser.id, examId: visibleExams[0].id },
-        { userId: studentUser.id, examId: visibleExams[1].id },
-        { userId: previewUser.id, examId: visibleExams[0].id },
-        { userId: previewUser.id, examId: visibleExams[2].id },
+        { email: DEMO_EMAIL, examId: visibleExams[0].id },
+        { email: DEMO_EMAIL, examId: visibleExams[1].id },
+        { email: DEMO_EMAIL_2, examId: visibleExams[0].id },
+        { email: DEMO_EMAIL_2, examId: visibleExams[2].id },
       ])
-      .onConflictDoNothing({ target: [favorites.userId, favorites.examId] });
+      .onConflictDoNothing({ target: [favorites.email, favorites.examId] });
 
     const existingDownloads = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -993,19 +941,19 @@ async function main() {
     if ((existingDownloads[0]?.count ?? 0) === 0) {
       await db.insert(downloads).values([
         {
-          userId: studentUser.id,
+          email: DEMO_EMAIL,
           examId: visibleExams[0].id,
           fileType: "question",
           downloadedAt: new Date(Date.now() - 86400000 * 2),
         },
         {
-          userId: studentUser.id,
+          email: DEMO_EMAIL,
           examId: visibleExams[0].id,
           fileType: "answer",
           downloadedAt: new Date(Date.now() - 86400000 * 1),
         },
         {
-          userId: previewUser.id,
+          email: DEMO_EMAIL_2,
           examId: visibleExams[1].id,
           fileType: "question",
           downloadedAt: new Date(Date.now() - 3600000 * 5),
@@ -1021,8 +969,8 @@ async function main() {
   if ((existingLogs[0]?.count ?? 0) === 0) {
     await db.insert(activityLogs).values([
       {
-        userId: adminUser.id,
-        action: "exam.batch_create",
+        email: AUTHOR_EMAIL_SEED,
+        action: "exam.create",
         targetType: "exam",
         metadata: { count: SAMPLE_EXAMS.length, note: "系統初始建置匯入示範考卷" },
         ipAddress: "127.0.0.1",
@@ -1033,9 +981,9 @@ async function main() {
   console.log(
     `✔ 初始化完成！本次新建 ${createdCount} 份考古題與私有 PDF（總計 ${existingExams.length + createdCount} 份）。`
   );
-  console.log("  管理員測試帳號：admin@school.edu.tw / Admin@1234");
-  console.log("  學生測試帳號：  student@school.edu.tw / Student@1234");
-  console.log("  快速預覽帳號：  preview@school.edu.tw（登入頁右下角一鍵進入）");
+  console.log("  登入方式：輸入以 @st.fhjh.tp.edu.tw 結尾的 Email 即可進入（不需密碼、不建立帳號）。");
+  console.log(`  網站製作者上傳：以 AUTHOR_EMAIL（${AUTHOR_EMAIL_SEED}）登入後前往 /upload。`);
+  console.log("  一般使用者投稿：透過 Google 表單（UPLOAD_FORM_URL）投稿，經製作者審核後上傳。");
 }
 
 main()

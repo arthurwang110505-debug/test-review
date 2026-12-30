@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
-  serverExternalPackages: ["bcryptjs", "pg"],
+  serverExternalPackages: ["pg"],
   experimental: {
     serverActions: {
       bodySizeLimit: "30mb",

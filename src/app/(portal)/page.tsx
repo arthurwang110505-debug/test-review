@@ -8,6 +8,7 @@ import {
   Download,
   FileText,
   Flame,
+  FileUp,
   GraduationCap,
   Search,
   ShieldCheck,
@@ -16,7 +17,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { downloads, exams, favorites } from "@/db/schema";
-import { requirePageUser } from "@/lib/auth";
+import { isAuthorEmail, requirePageEmail } from "@/lib/auth";
 import { config } from "@/lib/config";
 import {
   AUTH_ERROR_MESSAGES,
@@ -34,7 +35,9 @@ export default async function HomePage({
 }: {
   searchParams: Promise<{ error?: string }>;
 }) {
-  const user = await requirePageUser();
+  const email = await requirePageEmail();
+  const isAuthor = isAuthorEmail(email);
+  const displayName = email.split("@")[0] || email;
   const sp = await searchParams;
   const alertMsg = sp.error ? AUTH_ERROR_MESSAGES[sp.error] || null : null;
 
@@ -47,18 +50,18 @@ export default async function HomePage({
     totalVisible,
   ] = await Promise.all([
     getTaxonomies(true),
-    queryExams({ sort: "newest", pageSize: 6, userId: user.id }),
-    queryExams({ sort: "popular", pageSize: 5, userId: user.id }),
-    queryExams({ sort: "updated", pageSize: 5, userId: user.id }),
+    queryExams({ sort: "newest", pageSize: 6, email }),
+    queryExams({ sort: "popular", pageSize: 5, email }),
+    queryExams({ sort: "updated", pageSize: 5, email }),
     Promise.all([
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(favorites)
-        .where(eq(favorites.userId, user.id)),
+        .where(eq(favorites.email, email)),
       db
         .select({ count: sql<number>`count(*)::int` })
         .from(downloads)
-        .where(eq(downloads.userId, user.id)),
+        .where(eq(downloads.email, email)),
     ]),
     db
       .select({ count: sql<number>`count(*)::int` })
@@ -106,7 +109,7 @@ export default async function HomePage({
         <div className="relative z-10 max-w-3xl">
           <div className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs text-blue-100 mb-4">
             <span>
-              {getGreeting()}，{user.name}
+              {getGreeting()}，{displayName}
             </span>
             <span className="text-white/30">•</span>
             <span className="tabular-nums">
@@ -237,30 +240,69 @@ export default async function HomePage({
           </Link>
 
           <Link
-            href={user.role === "admin" ? "/admin" : "/collections?tab=downloads"}
+            href="/collections?tab=downloads"
             className="flex items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200/90 hover:border-[#1E3A5F]/40 hover:shadow-sm p-4 sm:px-5 transition-all group"
           >
             <div className="flex items-center gap-3 min-w-0">
               <span className="h-10 w-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0">
-                {user.role === "admin" ? (
-                  <ShieldCheck className="h-5 w-5 text-[#1E3A5F]" />
-                ) : (
-                  <Download className="h-5 w-5 text-[#1E3A5F]" />
-                )}
+                <Download className="h-5 w-5 text-[#1E3A5F]" />
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-slate-900 group-hover:text-[#1E3A5F] truncate">
-                  {user.role === "admin" ? "管理員後台" : "個人下載紀錄"}
+                  個人下載紀錄
                 </p>
                 <p className="text-xs text-slate-500 tabular-nums">
-                  {user.role === "admin"
-                    ? "上傳考卷、分類與權限管理"
-                    : `共下載過 ${downloadCount} 次`}
+                  共下載過 {downloadCount} 次
                 </p>
               </div>
             </div>
             <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-[#1E3A5F] shrink-0" />
           </Link>
+
+          {/* 投稿考古題：一般使用者透過 Google 表單投稿，由網站製作者審核後統一上傳 */}
+          <a
+            href={config.uploadFormUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200/90 hover:border-amber-300 hover:shadow-sm p-4 sm:px-5 transition-all group"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="h-10 w-10 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center shrink-0">
+                <FileUp className="h-5 w-5 text-amber-600" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 group-hover:text-amber-900 truncate">
+                  投稿考古題
+                </p>
+                <p className="text-xs text-slate-500 tabular-nums">
+                  透過 Google 表單提供，經網站製作者審核後上傳
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-amber-600 shrink-0" />
+          </a>
+
+          {isAuthor && (
+            <Link
+              href="/upload"
+              className="flex items-center justify-between gap-3 bg-amber-50 rounded-2xl border border-amber-200/90 hover:border-amber-300 hover:shadow-sm p-4 sm:px-5 transition-all group"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="h-10 w-10 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="h-5 w-5 text-amber-700" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 group-hover:text-amber-900 truncate">
+                    上傳考古題（網站製作者專用）
+                  </p>
+                  <p className="text-xs text-slate-500 tabular-nums">
+                    審核 Google 表單投稿後在此上傳
+                  </p>
+                </div>
+              </div>
+              <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-amber-600 shrink-0" />
+            </Link>
+          )}
         </div>
       </section>
 

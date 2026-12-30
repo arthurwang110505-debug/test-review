@@ -9,7 +9,7 @@ import {
   grades,
   subjects,
 } from "@/db/schema";
-import { requirePageUser } from "@/lib/auth";
+import { requirePageEmail } from "@/lib/auth";
 import { CollectionsClient } from "@/components/CollectionsClient";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export default async function CollectionsPage({
 }: {
   searchParams: Promise<{ tab?: string }>;
 }) {
-  const user = await requirePageUser();
+  const email = await requirePageEmail();
   const sp = await searchParams;
   const initialTab = sp.tab === "downloads" ? "downloads" : "favorites";
 
@@ -38,11 +38,7 @@ export default async function CollectionsPage({
       .innerJoin(grades, eq(exams.gradeId, grades.id))
       .innerJoin(subjects, eq(exams.subjectId, subjects.id))
       .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
-      .where(
-        user.role === "admin"
-          ? eq(favorites.userId, user.id)
-          : and(eq(favorites.userId, user.id), eq(exams.isVisible, true))
-      )
+      .where(and(eq(favorites.email, email), eq(exams.isVisible, true)))
       .orderBy(desc(favorites.createdAt)),
     db
       .select({
@@ -63,7 +59,7 @@ export default async function CollectionsPage({
       .innerJoin(grades, eq(exams.gradeId, grades.id))
       .innerJoin(subjects, eq(exams.subjectId, subjects.id))
       .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
-      .where(eq(downloads.userId, user.id))
+      .where(eq(downloads.email, email))
       .orderBy(desc(downloads.downloadedAt))
       .limit(100),
   ]);

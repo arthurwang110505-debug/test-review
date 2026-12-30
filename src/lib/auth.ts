@@ -1,37 +1,42 @@
 import crypto from "node:crypto";
-import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
-import { and, eq, gt } from "drizzle-orm";
 import { db } from "@/db";
-import { activityLogs, sessions, users, type SafeUser } from "@/db/schema";
+import { activityLogs } from "@/db/schema";
 import { config } from "./config";
 
-export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, 12);
+/**
+ * 登入機制（已簡化）：
+ * - 不需密碼、不串接 Google OAuth、不建立資料庫帳號 / session。
+ * - 使用者只需要在登入頁輸入 Email；伺服器核對該 Email 是否以
+ *   `@st.fhjh.tp.edu.tw` 結尾（`isAllowedSchoolEmail`）。
+ * - 核對通過後，伺服器在 HttpOnly Cookie 寫入「email.到期時間.HMAC簽章」，
+ *   之後所有頁面 / API 都只驗證這枚簽名 Cookie。
+ *
+ * 注意：此機制不會驗證輸入者真的持有該信箱（依產品需求以網域核對代替
+ * 完整身分驗證），因此收藏 / 下載紀錄是依「輸入的 Email」區分。
+ */
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
 }
 
-export async function verifyPassword(
-  password: string,
-  hash: string
-): Promise<boolean> {
-  return bcrypt.compare(password, hash);
-}
-
-export function hashSessionToken(rawToken: string): string {
-  return crypto
-    .createHmac("sha256", config.sessionSecret)
-    .update(rawToken)
-    .digest("hex");
-}
-
+/**
+ * 核對 Email 是否以 `@st.fhjh.tp.edu.tw` 結尾。
+ * 要求格式為 `<local>@st.fhjh.tp.edu.tw`（恰一個 @、local 不為空、不含空白）。
+ */
 export function isAllowedSchoolEmail(email: string): boolean {
-  const normalized = email.trim().toLowerCase();
-  const atIndex = normalized.lastIndexOf("@");
-  if (atIndex <= 0) return false;
-  const domain = normalized.slice(atIndex + 1);
-  return config.allowedDomains.includes(domain);
+  const normalized = normalizeEmail(email);
+  if (!/^[^\s@]+@[^\s@]+$/.test(normalized)) return false;
+  const domain = normalized.slice(normalized.lastIndexOf("@") + 1);
+  return domain === config.allowedEmailDomain;
+}
+
+/** 是否為網站製作者（考古題唯一上傳者） */
+export function isAuthorEmail(email: string | null | undefined): boolean {
+  if (!email || !config.authorEmail) return false;
+  return normalizeEmail(email) === config.authorEmail;
 }
 
 export function shouldUseSecureCookie(reqHeaders?: Headers): boolean {
@@ -70,55 +75,74 @@ export function getPublicOrigin(req: Request): string {
   return config.appUrl;
 }
 
-export function toSafeUser(user: typeof users.$inferSelect): SafeUser {
-  const { passwordHash: _ignored, ...safe } = user;
-  void _ignored;
-  return safe;
+// ---------------------------------------------------------------------------
+// Email Cookie（email.到期時間.HMAC 簽章）
+// ---------------------------------------------------------------------------
+
+function signEmailPayload(payload: string): string {
+  return crypto
+    .createHmac("sha256", config.appSecret)
+    .update(`email:${payload}`)
+    .digest("base64url");
 }
 
-export async function createSessionRecord(
-  userId: string,
-  reqHeaders?: Headers
-): Promise<{ rawToken: string; expiresAt: Date }> {
-  const rawToken = crypto.randomBytes(32).toString("base64url");
-  const tokenHash = hashSessionToken(rawToken);
-  const expiresAt = new Date(
-    Date.now() + config.sessionTtlDays * 24 * 60 * 60 * 1000
-  );
-
-  await db.insert(sessions).values({
-    tokenHash,
-    userId,
-    expiresAt,
-    ipAddress: getClientIp(reqHeaders),
-    userAgent: reqHeaders?.get("user-agent")?.slice(0, 300) || null,
-  });
-
-  await db
-    .update(users)
-    .set({ lastLoginAt: new Date(), updatedAt: new Date() })
-    .where(eq(users.id, userId));
-
-  return { rawToken, expiresAt };
+export function createEmailCookieValue(email: string): string {
+  const normalized = normalizeEmail(email);
+  const exp = Math.floor(Date.now() / 1000) + config.emailCookieTtlDays * 24 * 60 * 60;
+  const encodedEmail = Buffer.from(normalized, "utf8").toString("base64url");
+  const payload = `${encodedEmail}.${exp}`;
+  return `${payload}.${signEmailPayload(payload)}`;
 }
 
-export function attachSessionCookie(
+export function verifyEmailCookieValue(value: string): string | null {
+  const parts = value.split(".");
+  if (parts.length !== 3) return null;
+  const [encodedEmail, expText, sig] = parts;
+  if (!encodedEmail || !expText || !sig) return null;
+
+  const expectedSig = signEmailPayload(`${encodedEmail}.${expText}`);
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+
+  const exp = Number(expText);
+  if (!Number.isInteger(exp) || exp < Math.floor(Date.now() / 1000)) return null;
+
+  try {
+    const email = normalizeEmail(
+      Buffer.from(encodedEmail, "base64url").toString("utf8")
+    );
+    return isAllowedSchoolEmail(email) ? email : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 從 Cookie 取得目前登入 Email；未登入或 Cookie 無效回傳 null */
+export async function getCurrentEmail(): Promise<string | null> {
+  const cookieStore = await cookies();
+  const raw = cookieStore.get(config.emailCookieName)?.value;
+  if (!raw) return null;
+  return verifyEmailCookieValue(raw);
+}
+
+export function attachEmailCookie(
   res: NextResponse,
-  rawToken: string,
-  expiresAt: Date,
+  email: string,
   reqHeaders?: Headers
 ): void {
-  res.cookies.set(config.sessionCookieName, rawToken, {
+  res.cookies.set(config.emailCookieName, createEmailCookieValue(email), {
     httpOnly: true,
     sameSite: "lax",
     secure: shouldUseSecureCookie(reqHeaders),
     path: "/",
-    expires: expiresAt,
+    maxAge: config.emailCookieTtlDays * 24 * 60 * 60,
   });
 }
 
-export function clearSessionCookie(res: NextResponse, reqHeaders?: Headers): void {
-  res.cookies.set(config.sessionCookieName, "", {
+export function clearEmailCookie(res: NextResponse, reqHeaders?: Headers): void {
+  res.cookies.set(config.emailCookieName, "", {
     httpOnly: true,
     sameSite: "lax",
     secure: shouldUseSecureCookie(reqHeaders),
@@ -127,86 +151,45 @@ export function clearSessionCookie(res: NextResponse, reqHeaders?: Headers): voi
   });
 }
 
-export async function getCurrentUser(): Promise<SafeUser | null> {
-  const cookieStore = await cookies();
-  const rawToken = cookieStore.get(config.sessionCookieName)?.value;
-  if (!rawToken) return null;
+// ---------------------------------------------------------------------------
+// 頁面 / API 守衛
+// ---------------------------------------------------------------------------
 
-  const tokenHash = hashSessionToken(rawToken);
-  const now = new Date();
-
-  const rows = await db
-    .select({
-      user: users,
-      sessionId: sessions.id,
-    })
-    .from(sessions)
-    .innerJoin(users, eq(sessions.userId, users.id))
-    .where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, now)))
-    .limit(1);
-
-  const row = rows[0];
-  if (!row || !row.user.isActive) {
-    return null;
-  }
-
-  return toSafeUser(row.user);
-}
-
-export async function destroyCurrentSession(): Promise<void> {
-  const cookieStore = await cookies();
-  const rawToken = cookieStore.get(config.sessionCookieName)?.value;
-  if (!rawToken) return;
-  const tokenHash = hashSessionToken(rawToken);
-  await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
-}
-
-export async function revokeAllUserSessions(userId: string): Promise<void> {
-  await db.delete(sessions).where(eq(sessions.userId, userId));
-}
-
-export async function requirePageUser(): Promise<SafeUser> {
-  const user = await getCurrentUser();
-  if (!user) {
+export async function requirePageEmail(): Promise<string> {
+  const email = await getCurrentEmail();
+  if (!email) {
     redirect("/login");
   }
-  return user;
+  return email;
 }
 
-export async function requirePageAdmin(): Promise<SafeUser> {
-  const user = await requirePageUser();
-  if (user.role !== "admin") {
-    redirect("/?error=forbidden");
-  }
-  return user;
-}
-
-export async function requireApiUser(): Promise<
-  { user: SafeUser; error: null } | { user: null; error: NextResponse }
+export async function requireApiEmail(): Promise<
+  { email: string; error: null } | { email: null; error: NextResponse }
 > {
-  const user = await getCurrentUser();
-  if (!user) {
+  const email = await getCurrentEmail();
+  if (!email) {
     return {
-      user: null,
+      email: null,
       error: NextResponse.json(
-        { error: "未授權存取，請先使用本校帳號登入。" },
+        { error: "未授權存取，請先輸入以學校網域結尾的 Email 登入。" },
         { status: 401 }
       ),
     };
   }
-  return { user, error: null };
+  return { email, error: null };
 }
 
-export async function requireApiAdmin(): Promise<
-  { user: SafeUser; error: null } | { user: null; error: NextResponse }
+/** 僅網站製作者可呼叫的上傳 API */
+export async function requireApiAuthor(): Promise<
+  { email: string; error: null } | { email: null; error: NextResponse }
 > {
-  const result = await requireApiUser();
+  const result = await requireApiEmail();
   if (result.error) return result;
-  if (result.user.role !== "admin") {
+  if (!isAuthorEmail(result.email)) {
     return {
-      user: null,
+      email: null,
       error: NextResponse.json(
-        { error: "權限不足，僅管理員可執行此操作。" },
+        { error: "僅限網站製作者上傳考古題。一般使用者投稿請改用 Google 表單。" },
         { status: 403 }
       ),
     };
@@ -214,8 +197,12 @@ export async function requireApiAdmin(): Promise<
   return result;
 }
 
+// ---------------------------------------------------------------------------
+// 活動紀錄（僅供伺服器端簡易留痕；無後台檢視頁面）
+// ---------------------------------------------------------------------------
+
 export async function logActivity(params: {
-  userId?: string | null;
+  email?: string | null;
   action: string;
   targetType?: string;
   targetId?: string;
@@ -235,7 +222,7 @@ export async function logActivity(params: {
       }
     }
     await db.insert(activityLogs).values({
-      userId: params.userId ?? null,
+      email: params.email ? normalizeEmail(params.email) : null,
       action: params.action,
       targetType: params.targetType ?? null,
       targetId: params.targetId ?? null,
@@ -247,16 +234,19 @@ export async function logActivity(params: {
   }
 }
 
-// Short-lived HMAC-signed token bound to (userId, examId, kind) for PDF access
+// ---------------------------------------------------------------------------
+// 短效 PDF 檔案簽章（綁定 Email + 考卷 + 檔案種類）
+// ---------------------------------------------------------------------------
+
 export type FileTokenPayload = {
-  uid: string;
+  email: string;
   eid: string;
   kind: "question" | "answer";
   exp: number;
 };
 
 export function signFileToken(params: {
-  userId: string;
+  email: string;
   examId: string;
   kind: "question" | "answer";
   ttlSeconds?: number;
@@ -264,7 +254,7 @@ export function signFileToken(params: {
   const ttl = params.ttlSeconds ?? config.signedUrlTtlSeconds;
   const expiresAt = Math.floor(Date.now() / 1000) + ttl;
   const payload: FileTokenPayload = {
-    uid: params.userId,
+    email: normalizeEmail(params.email),
     eid: params.examId,
     kind: params.kind,
     exp: expiresAt,
@@ -273,7 +263,7 @@ export function signFileToken(params: {
     "base64url"
   );
   const sig = crypto
-    .createHmac("sha256", config.sessionSecret)
+    .createHmac("sha256", config.appSecret)
     .update(`file:${encoded}`)
     .digest("base64url");
   return { token: `${encoded}.${sig}`, expiresAt };
@@ -286,7 +276,7 @@ export function verifyFileToken(token: string): FileTokenPayload | null {
   if (!encoded || !sig) return null;
 
   const expectedSig = crypto
-    .createHmac("sha256", config.sessionSecret)
+    .createHmac("sha256", config.appSecret)
     .update(`file:${encoded}`)
     .digest("base64url");
 
@@ -300,7 +290,7 @@ export function verifyFileToken(token: string): FileTokenPayload | null {
       Buffer.from(encoded, "base64url").toString("utf8")
     ) as FileTokenPayload;
     if (
-      !parsed.uid ||
+      !parsed.email ||
       !parsed.eid ||
       (parsed.kind !== "question" && parsed.kind !== "answer") ||
       typeof parsed.exp !== "number"

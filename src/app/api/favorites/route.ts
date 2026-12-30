@@ -10,13 +10,13 @@ import {
   grades,
   subjects,
 } from "@/db/schema";
-import { logActivity, requireApiUser } from "@/lib/auth";
+import { logActivity, requireApiEmail } from "@/lib/auth";
 import { UUID_REGEX } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { user, error } = await requireApiUser();
+  const { email, error } = await requireApiEmail();
   if (error) return error;
 
   const rows = await db
@@ -40,11 +40,7 @@ export async function GET() {
     .innerJoin(subjects, eq(exams.subjectId, subjects.id))
     .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
     .leftJoin(classes, eq(exams.classId, classes.id))
-    .where(
-      user.role === "admin"
-        ? eq(favorites.userId, user.id)
-        : and(eq(favorites.userId, user.id), eq(exams.isVisible, true))
-    )
+    .where(and(eq(favorites.email, email), eq(exams.isVisible, true)))
     .orderBy(desc(favorites.createdAt));
 
   return NextResponse.json({
@@ -72,7 +68,7 @@ const postSchema = z.object({
 });
 
 export async function POST(req: Request) {
-  const { user, error } = await requireApiUser();
+  const { email, error } = await requireApiEmail();
   if (error) return error;
 
   let body: unknown;
@@ -95,17 +91,17 @@ export async function POST(req: Request) {
     .where(eq(exams.id, examId))
     .limit(1);
   const exam = examRows[0];
-  if (!exam || (!exam.isVisible && user.role !== "admin")) {
+  if (!exam || !exam.isVisible) {
     return NextResponse.json({ error: "找不到該份考古題。" }, { status: 404 });
   }
 
   await db
     .insert(favorites)
-    .values({ userId: user.id, examId })
-    .onConflictDoNothing({ target: [favorites.userId, favorites.examId] });
+    .values({ email, examId })
+    .onConflictDoNothing({ target: [favorites.email, favorites.examId] });
 
   await logActivity({
-    userId: user.id,
+    email,
     action: "favorite.add",
     targetType: "exam",
     targetId: examId,

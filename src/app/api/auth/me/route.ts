@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiEmail } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { user, error } = await requireApiUser();
+  const { email, error } = await requireApiEmail();
   if (error) return error;
-  return NextResponse.json({ user });
+  return NextResponse.json({ email });
 }

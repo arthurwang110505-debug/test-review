@@ -198,23 +198,13 @@ export function parsePageRange(
 }
 
 export const ACTION_LABELS: Record<string, string> = {
-  "auth.login.google": "Google 帳號登入",
-  "auth.login.local": "帳號密碼登入",
-  "auth.login.preview": "快速預覽入口登入",
-  "auth.login.rejected": "登入遭拒絕（網域/狀態）",
+  "auth.login.email": "Email 登入",
+  "auth.login.rejected": "登入遭拒絕（網域不符）",
   "auth.logout": "登出系統",
-  "exam.create": "新增考古題",
-  "exam.batch_create": "批次上傳考古題",
-  "exam.update": "編輯考古題",
-  "exam.delete": "刪除考古題",
+  "exam.create": "新增考古題（網站製作者上傳）",
   "exam.download": "下載考古題 PDF",
   "favorite.add": "收藏考古題",
   "favorite.remove": "移除收藏",
-  "taxonomy.create": "新增分類項目",
-  "taxonomy.update": "更新分類項目",
-  "taxonomy.delete": "刪除分類項目",
-  "user.create": "建立校內帳號",
-  "user.update": "變更使用者權限/狀態",
 };
 
 export function getActionLabel(action: string): string {
@@ -222,18 +212,10 @@ export function getActionLabel(action: string): string {
 }
 
 export const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  oauth_not_configured:
-    "尚未設定學校 Google OAuth 憑證（GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET）。請管理者於環境變數設定後再試，或先使用下方帳號密碼／右下角預覽入口登入。",
-  oauth_state_invalid: "登入驗證狀態已過期或無效，請重新點擊登入。",
-  oauth_failed: "與 Google 驗證伺服器連線失敗，請稍後再試。",
-  email_unverified: "您的 Google 帳號 Email 尚未完成驗證，無法登入本平台。",
   domain_mismatch:
-    "登入遭拒絕：此平台僅限本校指定網域的學校帳號登入，請切換為學校帳號後再試。",
-  account_disabled: "此帳號已被管理員停用，如有疑問請洽詢本校教務處。",
-  invalid_credentials: "帳號或密碼錯誤，請確認後重新輸入。",
-  local_auth_disabled: "本平台目前僅開放學校 Google 帳號登入。",
-  preview_disabled: "測試預覽入口已關閉，請使用本校帳號登入。",
-  forbidden: "您的帳號沒有管理員權限，無法存取管理後台。",
+    "登入遭拒絕：僅限以 @st.fhjh.tp.edu.tw 結尾的學校 Email 登入，請輸入正確的學校 Email。",
+  invalid_email: "Email 格式不正確，請輸入完整的學校 Email（例如 name@st.fhjh.tp.edu.tw）。",
+  forbidden: "僅限網站製作者可使用此功能；一般使用者投稿考古題請改用 Google 表單。",
 };
 
 export const UUID_REGEX =

@@ -1,5 +1,5 @@
 import React from "react";
-import { requirePageUser } from "@/lib/auth";
+import { requirePageEmail } from "@/lib/auth";
 import { getTaxonomies, queryExams } from "@/lib/queries";
 import { ExamBrowser } from "@/components/ExamBrowser";
 
@@ -16,7 +16,7 @@ export default async function ExamsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const user = await requirePageUser();
+  const email = await requirePageEmail();
   const sp = await searchParams;
 
   const sortParam = sp.sort || "newest";
@@ -44,7 +44,7 @@ export default async function ExamsPage({
       sort,
       page,
       pageSize: 12,
-      userId: user.id,
+      email,
     }),
   ]);
 

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { downloads, exams } from "@/db/schema";
-import { logActivity, requireApiUser, verifyFileToken } from "@/lib/auth";
+import { logActivity, requireApiEmail, verifyFileToken } from "@/lib/auth";
 import { UUID_REGEX } from "@/lib/format";
 import { getStorage, sanitizeDownloadFilename } from "@/lib/storage";
 
@@ -12,8 +12,8 @@ export async function GET(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  // 1. Must hold an active authenticated school session cookie
-  const { user, error } = await requireApiUser();
+  // 1. Must hold a valid Email login cookie (@st.fhjh.tp.edu.tw)
+  const { email, error } = await requireApiEmail();
   if (error) return error;
 
   const { id } = await context.params;
@@ -26,11 +26,11 @@ export async function GET(
   const token = url.searchParams.get("token") || "";
   const isDownload = url.searchParams.get("download") === "1";
 
-  // 2. Must also hold a valid, non-expired HMAC-signed token bound to THIS user, exam, and file kind
+  // 2. Must also hold a valid, non-expired HMAC-signed token bound to THIS email, exam, and file kind
   const payload = verifyFileToken(token);
   if (
     !payload ||
-    payload.uid !== user.id ||
+    payload.email !== email ||
     payload.eid !== id ||
     payload.kind !== kind
   ) {
@@ -40,10 +40,10 @@ export async function GET(
     );
   }
 
-  // 3. Verify exam exists & user has visibility permission
+  // 3. Verify exam exists & is publicly visible
   const rows = await db.select().from(exams).where(eq(exams.id, id)).limit(1);
   const exam = rows[0];
-  if (!exam || (!exam.isVisible && user.role !== "admin")) {
+  if (!exam || !exam.isVisible) {
     return NextResponse.json({ error: "找不到該份考古題。" }, { status: 404 });
   }
 
@@ -62,7 +62,7 @@ export async function GET(
     fileBuffer = await getStorage().getObject(fileKey);
   } catch {
     return NextResponse.json(
-      { error: "儲存空間中找不到此 PDF 檔案，請聯繫管理員。" },
+      { error: "儲存空間中找不到此 PDF 檔案，請聯繫網站製作者。" },
       { status: 404 }
     );
   }
@@ -71,7 +71,7 @@ export async function GET(
   if (isDownload) {
     await Promise.all([
       db.insert(downloads).values({
-        userId: user.id,
+        email,
         examId: exam.id,
         fileType: kind,
       }),
@@ -82,7 +82,7 @@ export async function GET(
         })
         .where(eq(exams.id, exam.id)),
       logActivity({
-        userId: user.id,
+        email,
         action: "exam.download",
         targetType: "exam",
         targetId: exam.id,

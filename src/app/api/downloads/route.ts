@@ -2,12 +2,12 @@ import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { downloads, examCategories, exams, grades, subjects } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiEmail } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { user, error } = await requireApiUser();
+  const { email, error } = await requireApiEmail();
   if (error) return error;
 
   const rows = await db
@@ -30,7 +30,7 @@ export async function GET() {
     .innerJoin(grades, eq(exams.gradeId, grades.id))
     .innerJoin(subjects, eq(exams.subjectId, subjects.id))
     .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
-    .where(eq(downloads.userId, user.id))
+    .where(eq(downloads.email, email))
     .orderBy(desc(downloads.downloadedAt))
     .limit(100);
 

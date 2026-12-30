@@ -7,7 +7,7 @@ import {
   EyeOff,
   FileText,
   Printer,
-  Settings,
+  ExternalLink,
   ShieldCheck,
 } from "lucide-react";
 import type { ExamListItem } from "@/lib/queries";
@@ -18,12 +18,13 @@ import { PdfViewer } from "./PdfViewer";
 
 export function ExamDetailClient({
   exam,
-  isAdmin,
   relatedExams,
+  uploadFormUrl,
 }: {
   exam: ExamListItem;
-  isAdmin: boolean;
   relatedExams: ExamListItem[];
+  /** 一般使用者投稿考古題的 Google 表單連結 */
+  uploadFormUrl: string;
 }) {
   const [activeKind, setActiveKind] = useState<"question" | "answer">("question");
   const [printModalOpen, setPrintModalOpen] = useState(false);
@@ -190,7 +191,7 @@ export function ExamDetailClient({
             <div className="flex justify-between gap-3">
               <dt className="text-slate-500">上傳者</dt>
               <dd className="font-medium text-slate-900 truncate">
-                {exam.uploader?.name || "教務處"}
+                {"網站製作者"}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
@@ -206,14 +207,16 @@ export function ExamDetailClient({
             <span>採用短效期個人簽章授權串流，請勿外流檔案。</span>
           </div>
 
-          {isAdmin && (
-            <Link
-              href={`/admin?tab=exams&edit=${exam.id}`}
+          {uploadFormUrl && (
+            <a
+              href={uploadFormUrl}
+              target="_blank"
+              rel="noopener noreferrer"
               className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 transition-colors"
             >
-              <Settings className="h-3.5 w-3.5" />
-              於管理後台編輯此考卷
-            </Link>
+              <ExternalLink className="h-3.5 w-3.5" />
+              投稿其他考古題（Google 表單）
+            </a>
           )}
         </div>
 
