@@ -100,24 +100,23 @@ export default async function LoginPage({
         <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200/90 shadow-sm p-6 sm:p-8">
           <div className="mb-6">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 text-[#1E3A5F] border border-blue-100 text-xs font-medium mb-3">
-              限 @{config.allowedEmailDomain} 學校 Email 登入
+              僅限學校 Email 登入
             </div>
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">
               輸入學校 Email 進入
             </h2>
             <p className="text-sm text-slate-500 mt-1">
-              請輸入以 @{config.allowedEmailDomain} 結尾的學校 Email，即可瀏覽、下載與列印歷屆試題（無需密碼）。
+              請輸入學校 Email 即可瀏覽、下載與列印歷屆試題（無需密碼）。
             </p>
           </div>
 
           <LoginForm
-            allowedEmailDomain={config.allowedEmailDomain}
             initialError={initialError}
             nextPath={nextPath}
           />
 
           <p className="mt-6 text-[11px] text-slate-400 leading-relaxed text-center">
-            系統只核對 Email 是否以 @{config.allowedEmailDomain} 結尾，不需密碼、也不建立帳號；非本校網域（例如一般個人 Gmail）將一律拒絕存取。
+            系統僅核對是否為學校 Email，不需密碼、也不建立帳號；非學校 Email（例如一般個人 Gmail）將一律拒絕存取。
           </p>
         </div>
       </div>

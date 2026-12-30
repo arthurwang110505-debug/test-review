@@ -170,7 +170,7 @@ export async function requireApiEmail(): Promise<
     return {
       email: null,
       error: NextResponse.json(
-        { error: "未授權存取，請先輸入以學校網域結尾的 Email 登入。" },
+        { error: "未授權存取，請先輸入學校 Email 登入。" },
         { status: 401 }
       ),
     };

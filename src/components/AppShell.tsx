@@ -309,7 +309,7 @@ export function AppShell({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <p>
             © {new Date().getFullYear()} {schoolName}・{siteTitle}
-            。本平台所有試題與答案卷僅限以 @st.fhjh.tp.edu.tw 結尾的學校 Email 登入者使用，由網站製作者統一上傳維護。
+            。本平台所有試題與答案卷僅限學校 Email 登入者使用，由網站製作者統一上傳維護。
           </p>
           <p className="text-slate-400">受權限保護之私有題庫系統</p>
         </div>
