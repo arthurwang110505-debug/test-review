@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiEmail } from "@/lib/auth";
 import { getTaxonomies } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const { error } = await requireApiUser();
+  const { error } = await requireApiEmail();
   if (error) return error;
 
   const url = new URL(req.url);

@@ -5,6 +5,7 @@ out/
 .env.local
 .env.*.local
 storage/pdfs/
+storage/data/
 *.log
 .DS_Store
 

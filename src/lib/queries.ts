@@ -1,25 +1,9 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  ilike,
-  inArray,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
-import { db } from "@/db";
-import {
-  academicYears,
-  classes,
-  examCategories,
-  exams,
-  favorites,
-  grades,
-  subjects,
-  users,
-} from "@/db/schema";
+import { loadStore, mutateStore, type ExamRecord, type StoreData } from "./store";
+
+/**
+ * 考卷查詢層（檔案型 store，無資料庫）。
+ * 對外維持與先前 Drizzle 版本相同的函式簽名與回傳形狀。
+ */
 
 export type ExamListItem = {
   id: string;
@@ -43,88 +27,56 @@ export type ExamListItem = {
   schoolClass: { id: number; name: string } | null;
   subject: { id: number; name: string; color: string; code: string | null };
   category: { id: number; name: string };
-  uploader: { id: string; name: string } | null;
+  uploader: { email: string } | null;
   isFavorited: boolean;
 };
 
-export async function getTaxonomies(includeCounts = false) {
-  const [gradeRows, classRows, subjectRows, categoryRows, yearRows] =
-    await Promise.all([
-      db
-        .select()
-        .from(grades)
-        .orderBy(asc(grades.sortOrder), asc(grades.id)),
-      db
-        .select({
-          id: classes.id,
-          gradeId: classes.gradeId,
-          name: classes.name,
-          sortOrder: classes.sortOrder,
-          gradeName: grades.name,
-        })
-        .from(classes)
-        .innerJoin(grades, eq(classes.gradeId, grades.id))
-        .orderBy(asc(grades.sortOrder), asc(classes.sortOrder), asc(classes.id)),
-      db
-        .select()
-        .from(subjects)
-        .orderBy(asc(subjects.sortOrder), asc(subjects.id)),
-      db
-        .select()
-        .from(examCategories)
-        .orderBy(asc(examCategories.sortOrder), asc(examCategories.id)),
-      db
-        .select()
-        .from(academicYears)
-        .orderBy(desc(academicYears.year), asc(academicYears.sortOrder), asc(academicYears.id)),
-    ]);
+function bySortOrder<T extends { sortOrder: number; id: number }>(a: T, b: T): number {
+  return a.sortOrder - b.sortOrder || a.id - b.id;
+}
 
-  if (!includeCounts) {
-    return {
-      grades: gradeRows,
-      classes: classRows,
-      subjects: subjectRows,
-      categories: categoryRows,
-      academicYears: yearRows,
-    };
-  }
-
-  const [gradeCounts, subjectCounts] = await Promise.all([
-    db
-      .select({
-        gradeId: exams.gradeId,
-        count: sql<number>`count(*)::int`,
-      })
-      .from(exams)
-      .where(eq(exams.isVisible, true))
-      .groupBy(exams.gradeId),
-    db
-      .select({
-        subjectId: exams.subjectId,
-        count: sql<number>`count(*)::int`,
-      })
-      .from(exams)
-      .where(eq(exams.isVisible, true))
-      .groupBy(exams.subjectId),
-  ]);
-
-  const gradeCountMap = new Map(gradeCounts.map((r) => [r.gradeId, r.count]));
-  const subjectCountMap = new Map(
-    subjectCounts.map((r) => [r.subjectId, r.count])
+export function getTaxonomies(includeCounts = false) {
+  const store = loadStore();
+  const grades = [...store.grades].sort(bySortOrder);
+  const classes = [...store.classes]
+    .sort((a, b) => {
+      const ga = store.grades.find((g) => g.id === a.gradeId);
+      const gb = store.grades.find((g) => g.id === b.gradeId);
+      return (
+        (ga?.sortOrder ?? 999) - (gb?.sortOrder ?? 999) ||
+        a.sortOrder - b.sortOrder ||
+        a.id - b.id
+      );
+    })
+    .map((c) => ({
+      ...c,
+      gradeName: store.grades.find((g) => g.id === c.gradeId)?.name ?? "",
+    }));
+  const subjects = [...store.subjects].sort(bySortOrder);
+  const categories = [...store.categories].sort(bySortOrder);
+  const academicYears = [...store.academicYears].sort(
+    (a, b) => b.year - a.year || a.sortOrder - b.sortOrder || a.id - b.id
   );
 
+  if (!includeCounts) {
+    return { grades, classes, subjects, categories, academicYears };
+  }
+
+  const visible = store.exams.filter((e) => e.isVisible);
+  const countBy = (key: "gradeId" | "subjectId") => {
+    const map = new Map<number, number>();
+    for (const e of visible) map.set(e[key], (map.get(e[key]) ?? 0) + 1);
+    return map;
+  };
+  const gradeCounts = countBy("gradeId");
+  const subjectCounts = countBy("subjectId");
+
   return {
-    grades: gradeRows.map((g) => ({
-      ...g,
-      examCount: gradeCountMap.get(g.id) ?? 0,
-    })),
-    classes: classRows,
-    subjects: subjectRows.map((s) => ({
-      ...s,
-      examCount: subjectCountMap.get(s.id) ?? 0,
-    })),
-    categories: categoryRows,
-    academicYears: yearRows,
+    grades: grades.map((g) => ({ ...g, examCount: gradeCounts.get(g.id) ?? 0 })),
+    classes,
+    subjects: subjects.map((s) => ({ ...s, examCount: subjectCounts.get(s.id) ?? 0 })),
+    categories,
+    academicYears,
   };
 }
 
@@ -142,8 +94,76 @@ export type ExamSearchParams = {
   sort?: "newest" | "updated" | "popular" | "year_desc" | "year_asc";
   page?: number;
   pageSize?: number;
-  userId?: string;
+  email?: string;
 };
+
+function toListItem(
+  exam: ExamRecord,
+  store: StoreData,
+  favSet: Set<string>
+): ExamListItem | null {
+  const grade = store.grades.find((g) => g.id === exam.gradeId);
+  const subject = store.subjects.find((s) => s.id === exam.subjectId);
+  const category = store.categories.find((c) => c.id === exam.categoryId);
+  if (!grade || !subject || !category) return null;
+  const schoolClass = exam.classId
+    ? store.classes.find((c) => c.id === exam.classId) ?? null
+    : null;
+
+  return {
+    id: exam.id,
+    title: exam.title,
+    description: exam.description,
+    academicYear: exam.academicYear,
+    semester: exam.semester,
+    hasAnswer: exam.hasAnswer,
+    pageCount: exam.pageCount,
+    answerPageCount: exam.answerPageCount,
+    downloadCount: exam.downloadCount,
+    viewCount: exam.viewCount,
+    isVisible: exam.isVisible,
+    questionFileName: exam.questionFileName,
+    questionFileSize: exam.questionFileSize,
+    answerFileName: exam.answerFileName,
+    answerFileSize: exam.answerFileSize,
+    createdAt: exam.createdAt,
+    updatedAt: exam.updatedAt,
+    grade: { id: grade.id, name: grade.name, level: grade.level },
+    schoolClass: schoolClass ? { id: schoolClass.id, name: schoolClass.name } : null,
+    subject: { id: subject.id, name: subject.name, color: subject.color, code: subject.code },
+    category: { id: category.id, name: category.name },
+    uploader: exam.uploaderEmail ? { email: exam.uploaderEmail } : null,
+    isFavorited: favSet.has(exam.id),
+  };
+}
+
+function compareExam(
+  a: ExamRecord,
+  b: ExamRecord,
+  sort: ExamSearchParams["sort"]
+): number {
+  switch (sort) {
+    case "updated":
+      return b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt);
+    case "popular":
+      return b.downloadCount - a.downloadCount || b.createdAt.localeCompare(a.createdAt);
+    case "year_desc":
+      return (
+        b.academicYear - a.academicYear ||
+        b.semester.localeCompare(a.semester, "zh-Hant") ||
+        b.createdAt.localeCompare(a.createdAt)
+      );
+    case "year_asc":
+      return (
+        a.academicYear - b.academicYear ||
+        a.semester.localeCompare(b.semester, "zh-Hant") ||
+        b.createdAt.localeCompare(a.createdAt)
+      );
+    case "newest":
+    default:
+      return b.createdAt.localeCompare(a.createdAt);
+  }
+}
 
 export async function queryExams(params: ExamSearchParams): Promise<{
   items: ExamListItem[];
@@ -154,156 +174,73 @@ export async function queryExams(params: ExamSearchParams): Promise<{
 }> {
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 12));
-  const offset = (page - 1) * pageSize;
+  const store = loadStore();
 
-  const conditions: SQL[] = [];
-
-  if (!params.includeHidden) {
-    conditions.push(eq(exams.isVisible, true));
-  } else if (params.visibility === "visible") {
-    conditions.push(eq(exams.isVisible, true));
-  } else if (params.visibility === "hidden") {
-    conditions.push(eq(exams.isVisible, false));
-  }
-
-  if (params.gradeId) conditions.push(eq(exams.gradeId, params.gradeId));
-  if (params.classId) conditions.push(eq(exams.classId, params.classId));
-  if (params.subjectId) conditions.push(eq(exams.subjectId, params.subjectId));
-  if (params.categoryId)
-    conditions.push(eq(exams.categoryId, params.categoryId));
-  if (params.academicYear)
-    conditions.push(eq(exams.academicYear, params.academicYear));
-  if (params.semester) conditions.push(eq(exams.semester, params.semester));
-  if (params.hasAnswer) conditions.push(eq(exams.hasAnswer, true));
+  let rows = store.exams.filter((e) => {
+    if (!params.includeHidden) {
+      if (!e.isVisible) return false;
+    } else if (params.visibility === "visible") {
+      if (!e.isVisible) return false;
+    } else if (params.visibility === "hidden") {
+      if (e.isVisible) return false;
+    }
+    if (params.gradeId && e.gradeId !== params.gradeId) return false;
+    if (params.classId && e.classId !== params.classId) return false;
+    if (params.subjectId && e.subjectId !== params.subjectId) return false;
+    if (params.categoryId && e.categoryId !== params.categoryId) return false;
+    if (params.academicYear && e.academicYear !== params.academicYear) return false;
+    if (params.semester && e.semester !== params.semester) return false;
+    if (params.hasAnswer && !e.hasAnswer) return false;
+    return true;
+  });
 
   const trimmedQ = params.q?.trim();
   if (trimmedQ) {
     const tokens = trimmedQ.split(/\s+/).filter(Boolean).slice(0, 5);
-    for (const token of tokens) {
-      const pattern = `%${token}%`;
-      const maybeYear = Number(token);
-      const tokenClauses: SQL[] = [
-        ilike(exams.title, pattern),
-        ilike(exams.description, pattern),
-        ilike(subjects.name, pattern),
-        ilike(grades.name, pattern),
-        ilike(examCategories.name, pattern),
-        ilike(exams.semester, pattern),
-      ];
-      if (Number.isInteger(maybeYear) && maybeYear >= 90 && maybeYear <= 200) {
-        tokenClauses.push(eq(exams.academicYear, maybeYear));
-      }
-      const combined = or(...tokenClauses);
-      if (combined) conditions.push(combined);
+    rows = rows.filter((e) => {
+      const subject = store.subjects.find((s) => s.id === e.subjectId);
+      const grade = store.grades.find((g) => g.id === e.gradeId);
+      const category = store.categories.find((c) => c.id === e.categoryId);
+      const haystacks = [
+        e.title,
+        e.description ?? "",
+        subject?.name ?? "",
+        grade?.name ?? "",
+        category?.name ?? "",
+        e.semester,
+      ].map((h) => h.toLowerCase());
+      return tokens.every((token) => {
+        const t = token.toLowerCase();
+        const maybeYear = Number(token);
+        if (
+          Number.isInteger(maybeYear) &&
+          maybeYear >= 90 &&
+          maybeYear <= 200 &&
+          e.academicYear === maybeYear
+        ) {
+          return true;
+        }
+        return haystacks.some((h) => h.includes(t));
+      });
+    });
+  }
+
+  const sorted = [...rows].sort((a, b) => compareExam(a, b, params.sort));
+  const total = sorted.length;
+  const offset = (page - 1) * pageSize;
+  const pageRows = sorted.slice(offset, offset + pageSize);
+
+  const favSet = new Set<string>();
+  if (params.email) {
+    const ids = new Set(pageRows.map((e) => e.id));
+    for (const f of store.favorites) {
+      if (f.email === params.email && ids.has(f.examId)) favSet.add(f.examId);
     }
   }
 
-  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-
-  let orderByClauses;
-  switch (params.sort) {
-    case "updated":
-      orderByClauses = [desc(exams.updatedAt), desc(exams.createdAt)];
-      break;
-    case "popular":
-      orderByClauses = [desc(exams.downloadCount), desc(exams.createdAt)];
-      break;
-    case "year_desc":
-      orderByClauses = [
-        desc(exams.academicYear),
-        desc(exams.semester),
-        desc(exams.createdAt),
-      ];
-      break;
-    case "year_asc":
-      orderByClauses = [
-        asc(exams.academicYear),
-        asc(exams.semester),
-        desc(exams.createdAt),
-      ];
-      break;
-    case "newest":
-    default:
-      orderByClauses = [desc(exams.createdAt)];
-      break;
-  }
-
-  const [countResult, rows] = await Promise.all([
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(exams)
-      .innerJoin(grades, eq(exams.gradeId, grades.id))
-      .innerJoin(subjects, eq(exams.subjectId, subjects.id))
-      .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
-      .where(whereClause),
-    db
-      .select({
-        exam: exams,
-        grade: { id: grades.id, name: grades.name, level: grades.level },
-        schoolClass: { id: classes.id, name: classes.name },
-        subject: {
-          id: subjects.id,
-          name: subjects.name,
-          color: subjects.color,
-          code: subjects.code,
-        },
-        category: { id: examCategories.id, name: examCategories.name },
-        uploader: { id: users.id, name: users.name },
-      })
-      .from(exams)
-      .innerJoin(grades, eq(exams.gradeId, grades.id))
-      .innerJoin(subjects, eq(exams.subjectId, subjects.id))
-      .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
-      .leftJoin(classes, eq(exams.classId, classes.id))
-      .leftJoin(users, eq(exams.uploaderId, users.id))
-      .where(whereClause)
-      .orderBy(...orderByClauses)
-      .limit(pageSize)
-      .offset(offset),
-  ]);
-
-  const total = countResult[0]?.count ?? 0;
-
-  let favSet = new Set<string>();
-  if (params.userId && rows.length > 0) {
-    const examIds = rows.map((r) => r.exam.id);
-    const favRows = await db
-      .select({ examId: favorites.examId })
-      .from(favorites)
-      .where(
-        and(
-          eq(favorites.userId, params.userId),
-          inArray(favorites.examId, examIds)
-        )
-      );
-    favSet = new Set(favRows.map((f) => f.examId));
-  }
-
-  const items: ExamListItem[] = rows.map((r) => ({
-    id: r.exam.id,
-    title: r.exam.title,
-    description: r.exam.description,
-    academicYear: r.exam.academicYear,
-    semester: r.exam.semester,
-    hasAnswer: r.exam.hasAnswer,
-    pageCount: r.exam.pageCount,
-    answerPageCount: r.exam.answerPageCount,
-    downloadCount: r.exam.downloadCount,
-    viewCount: r.exam.viewCount,
-    isVisible: r.exam.isVisible,
-    questionFileName: r.exam.questionFileName,
-    questionFileSize: r.exam.questionFileSize,
-    answerFileName: r.exam.answerFileName,
-    answerFileSize: r.exam.answerFileSize,
-    createdAt: r.exam.createdAt.toISOString(),
-    updatedAt: r.exam.updatedAt.toISOString(),
-    grade: r.grade,
-    schoolClass: r.schoolClass?.id ? r.schoolClass : null,
-    subject: r.subject,
-    category: r.category,
-    uploader: r.uploader?.id ? r.uploader : null,
-    isFavorited: favSet.has(r.exam.id),
-  }));
+  const items = pageRows
+    .map((e) => toListItem(e, store, favSet))
+    .filter((x): x is ExamListItem => x !== null);
 
   return {
     items,
@@ -316,70 +253,134 @@ export async function queryExams(params: ExamSearchParams): Promise<{
 
 export async function getExamById(
   id: string,
-  options: { userId?: string; includeHidden?: boolean } = {}
+  options: { email?: string; includeHidden?: boolean } = {}
 ): Promise<ExamListItem | null> {
-  const rows = await db
-    .select({
-      exam: exams,
-      grade: { id: grades.id, name: grades.name, level: grades.level },
-      schoolClass: { id: classes.id, name: classes.name },
-      subject: {
-        id: subjects.id,
-        name: subjects.name,
-        color: subjects.color,
-        code: subjects.code,
-      },
-      category: { id: examCategories.id, name: examCategories.name },
-      uploader: { id: users.id, name: users.name },
-    })
-    .from(exams)
-    .innerJoin(grades, eq(exams.gradeId, grades.id))
-    .innerJoin(subjects, eq(exams.subjectId, subjects.id))
-    .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
-    .leftJoin(classes, eq(exams.classId, classes.id))
-    .leftJoin(users, eq(exams.uploaderId, users.id))
-    .where(eq(exams.id, id))
-    .limit(1);
+  const store = loadStore();
+  const exam = store.exams.find((e) => e.id === id);
+  if (!exam) return null;
+  if (!exam.isVisible && !options.includeHidden) return null;
 
-  const r = rows[0];
-  if (!r) return null;
-  if (!r.exam.isVisible && !options.includeHidden) return null;
-
-  let isFavorited = false;
-  if (options.userId) {
-    const fav = await db
-      .select({ id: favorites.id })
-      .from(favorites)
-      .where(
-        and(eq(favorites.userId, options.userId), eq(favorites.examId, r.exam.id))
-      )
-      .limit(1);
-    isFavorited = fav.length > 0;
+  const favSet = new Set<string>();
+  if (options.email) {
+    const fav = store.favorites.some(
+      (f) => f.email === options.email && f.examId === exam.id
+    );
+    if (fav) favSet.add(exam.id);
   }
+  return toListItem(exam, store, favSet);
+}
 
+// ---------------------------------------------------------------------------
+// 收藏 / 下載 / 統計輔助（供頁面與 API 共用）
+// ---------------------------------------------------------------------------
+
+export function countVisibleExams(): number {
+  return loadStore().exams.filter((e) => e.isVisible).length;
+}
+
+export function getEmailCounts(email: string): {
+  favoriteCount: number;
+  downloadCount: number;
+} {
+  const store = loadStore();
   return {
-    id: r.exam.id,
-    title: r.exam.title,
-    description: r.exam.description,
-    academicYear: r.exam.academicYear,
-    semester: r.exam.semester,
-    hasAnswer: r.exam.hasAnswer,
-    pageCount: r.exam.pageCount,
-    answerPageCount: r.exam.answerPageCount,
-    downloadCount: r.exam.downloadCount,
-    viewCount: r.exam.viewCount,
-    isVisible: r.exam.isVisible,
-    questionFileName: r.exam.questionFileName,
-    questionFileSize: r.exam.questionFileSize,
-    answerFileName: r.exam.answerFileName,
-    answerFileSize: r.exam.answerFileSize,
-    createdAt: r.exam.createdAt.toISOString(),
-    updatedAt: r.exam.updatedAt.toISOString(),
-    grade: r.grade,
-    schoolClass: r.schoolClass?.id ? r.schoolClass : null,
-    subject: r.subject,
-    category: r.category,
-    uploader: r.uploader?.id ? r.uploader : null,
-    isFavorited,
+    favoriteCount: store.favorites.filter((f) => f.email === email).length,
+    downloadCount: store.downloads.filter((d) => d.email === email).length,
   };
+}
+
+export function incrementViewCount(examId: string): void {
+  mutateStore((store) => {
+    const exam = store.exams.find((e) => e.id === examId);
+    if (exam) exam.viewCount += 1;
+  });
+}
+
+export type FavoriteRow = {
+  favoriteId: string;
+  favoritedAt: string;
+  exam: ExamRecord;
+  grade: { id: number; name: string; level: string };
+  schoolClass: { id: number; name: string } | null;
+  subject: { id: number; name: string; color: string; code: string | null };
+  category: { id: number; name: string };
+};
+
+export function listFavoriteRows(email: string): FavoriteRow[] {
+  const store = loadStore();
+  const rows: FavoriteRow[] = [];
+  const sorted = [...store.favorites]
+    .filter((f) => f.email === email)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  for (const fav of sorted) {
+    const exam = store.exams.find((e) => e.id === fav.examId);
+    if (!exam || !exam.isVisible) continue;
+    const grade = store.grades.find((g) => g.id === exam.gradeId);
+    const subject = store.subjects.find((s) => s.id === exam.subjectId);
+    const category = store.categories.find((c) => c.id === exam.categoryId);
+    if (!grade || !subject || !category) continue;
+    const schoolClass = exam.classId
+      ? store.classes.find((c) => c.id === exam.classId) ?? null
+      : null;
+    rows.push({
+      favoriteId: fav.id,
+      favoritedAt: fav.createdAt,
+      exam,
+      grade: { id: grade.id, name: grade.name, level: grade.level },
+      schoolClass: schoolClass ? { id: schoolClass.id, name: schoolClass.name } : null,
+      subject: {
+        id: subject.id,
+        name: subject.name,
+        color: subject.color,
+        code: subject.code,
+      },
+      category: { id: category.id, name: category.name },
+    });
+  }
+  return rows;
+}
+
+export type DownloadRow = {
+  id: string;
+  fileType: "question" | "answer";
+  downloadedAt: string;
+  examId: string;
+  examTitle: string;
+  academicYear: number;
+  semester: string;
+  isVisible: boolean;
+  gradeName: string;
+  subjectName: string;
+  subjectColor: string;
+  categoryName: string;
+};
+
+export function listDownloadRows(email: string): DownloadRow[] {
+  const store = loadStore();
+  const rows: DownloadRow[] = [];
+  const sorted = [...store.downloads]
+    .filter((d) => d.email === email)
+    .sort((a, b) => b.downloadedAt.localeCompare(a.downloadedAt))
+    .slice(0, 100);
+
+  for (const d of sorted) {
+    const exam = store.exams.find((e) => e.id === d.examId);
+    if (!exam) continue;
+    rows.push({
+      id: d.id,
+      fileType: d.fileType,
+      downloadedAt: d.downloadedAt,
+      examId: exam.id,
+      examTitle: exam.title,
+      academicYear: exam.academicYear,
+      semester: exam.semester,
+      isVisible: exam.isVisible,
+      gradeName: store.grades.find((g) => g.id === exam.gradeId)?.name ?? "",
+      subjectName: store.subjects.find((s) => s.id === exam.subjectId)?.name ?? "",
+      subjectColor: store.subjects.find((s) => s.id === exam.subjectId)?.color ?? "indigo",
+      categoryName: store.categories.find((c) => c.id === exam.categoryId)?.name ?? "",
+    });
+  }
+  return rows;
 }

@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import { exams } from "@/db/schema";
-import { requireApiUser, signFileToken } from "@/lib/auth";
+import { requireApiEmail, signFileToken } from "@/lib/auth";
 import { UUID_REGEX } from "@/lib/format";
+import { findExam } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +15,7 @@ export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { user, error } = await requireApiUser();
+  const { email, error } = await requireApiEmail();
   if (error) return error;
 
   const { id } = await context.params;
@@ -39,9 +37,8 @@ export async function POST(
 
   const { kind, download } = parsedBody.data;
 
-  const rows = await db.select().from(exams).where(eq(exams.id, id)).limit(1);
-  const exam = rows[0];
-  if (!exam || (!exam.isVisible && user.role !== "admin")) {
+  const exam = findExam(id);
+  if (!exam || !exam.isVisible) {
     return NextResponse.json({ error: "找不到該份考古題。" }, { status: 404 });
   }
 
@@ -50,7 +47,7 @@ export async function POST(
   }
 
   const { token, expiresAt } = signFileToken({
-    userId: user.id,
+    email,
     examId: exam.id,
     kind,
   });

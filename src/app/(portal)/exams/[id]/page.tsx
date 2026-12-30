@@ -2,12 +2,10 @@ import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronRight } from "lucide-react";
-import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { exams } from "@/db/schema";
-import { requirePageUser } from "@/lib/auth";
+import { requirePageEmail } from "@/lib/auth";
+import { config } from "@/lib/config";
 import { UUID_REGEX } from "@/lib/format";
-import { getExamById, queryExams } from "@/lib/queries";
+import { getExamById, incrementViewCount, queryExams } from "@/lib/queries";
 import { ExamDetailClient } from "@/components/ExamDetailClient";
 
 export const dynamic = "force-dynamic";
@@ -17,33 +15,30 @@ export default async function ExamDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const user = await requirePageUser();
+  const email = await requirePageEmail();
   const { id } = await params;
 
   if (!UUID_REGEX.test(id)) {
     notFound();
   }
 
-  const exam = await getExamById(id, {
-    userId: user.id,
-    includeHidden: user.role === "admin",
-  });
+  const exam = await getExamById(id, { email });
 
   if (!exam) {
     notFound();
   }
 
   // Increment view count quietly
-  await db
-    .update(exams)
-    .set({ viewCount: sql`${exams.viewCount} + 1` })
-    .where(eq(exams.id, exam.id))
-    .catch(() => undefined);
+  try {
+    incrementViewCount(exam.id);
+  } catch {
+    // 計數失敗不影響瀏覽
+  }
 
   const related = await queryExams({
     subjectId: exam.subject.id,
     pageSize: 5,
-    userId: user.id,
+    email,
   });
   const relatedExams = related.items.filter((x) => x.id !== exam.id).slice(0, 4);
 
@@ -76,8 +71,8 @@ export default async function ExamDetailPage({
 
       <ExamDetailClient
         exam={exam}
-        isAdmin={user.role === "admin"}
         relatedExams={relatedExams}
+        uploadFormUrl={config.uploadFormUrl}
       />
     </div>
   );

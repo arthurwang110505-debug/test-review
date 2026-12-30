@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { downloads, exams } from "@/db/schema";
-import { logActivity, requireApiUser, verifyFileToken } from "@/lib/auth";
+import { logActivity, requireApiEmail, verifyFileToken } from "@/lib/auth";
 import { UUID_REGEX } from "@/lib/format";
 import { getStorage, sanitizeDownloadFilename } from "@/lib/storage";
+import { findExam, mutateStore, newId, nowIso } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +10,8 @@ export async function GET(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  // 1. Must hold an active authenticated school session cookie
-  const { user, error } = await requireApiUser();
+  // 1. Must hold a valid Email login cookie (@st.fhjh.tp.edu.tw)
+  const { email, error } = await requireApiEmail();
   if (error) return error;
 
   const { id } = await context.params;
@@ -26,11 +24,11 @@ export async function GET(
   const token = url.searchParams.get("token") || "";
   const isDownload = url.searchParams.get("download") === "1";
 
-  // 2. Must also hold a valid, non-expired HMAC-signed token bound to THIS user, exam, and file kind
+  // 2. Must also hold a valid, non-expired HMAC-signed token bound to THIS email, exam, and file kind
   const payload = verifyFileToken(token);
   if (
     !payload ||
-    payload.uid !== user.id ||
+    payload.email !== email ||
     payload.eid !== id ||
     payload.kind !== kind
   ) {
@@ -40,10 +38,9 @@ export async function GET(
     );
   }
 
-  // 3. Verify exam exists & user has visibility permission
-  const rows = await db.select().from(exams).where(eq(exams.id, id)).limit(1);
-  const exam = rows[0];
-  if (!exam || (!exam.isVisible && user.role !== "admin")) {
+  // 3. Verify exam exists & is publicly visible
+  const exam = findExam(id);
+  if (!exam || !exam.isVisible) {
     return NextResponse.json({ error: "找不到該份考古題。" }, { status: 404 });
   }
 
@@ -62,34 +59,34 @@ export async function GET(
     fileBuffer = await getStorage().getObject(fileKey);
   } catch {
     return NextResponse.json(
-      { error: "儲存空間中找不到此 PDF 檔案，請聯繫管理員。" },
+      { error: "儲存空間中找不到此 PDF 檔案，請聯繫網站製作者。" },
       { status: 404 }
     );
   }
 
-  // 4. Record download + atomically increment download count when downloading
+  // 4. Record download + increment download count when downloading
   if (isDownload) {
-    await Promise.all([
-      db.insert(downloads).values({
-        userId: user.id,
-        examId: exam.id,
+    mutateStore((store) => {
+      const target = store.exams.find((e) => e.id === exam.id);
+      if (!target) return;
+      store.downloads.push({
+        id: newId(),
+        email,
+        examId: target.id,
         fileType: kind,
-      }),
-      db
-        .update(exams)
-        .set({
-          downloadCount: sql`${exams.downloadCount} + 1`,
-        })
-        .where(eq(exams.id, exam.id)),
-      logActivity({
-        userId: user.id,
-        action: "exam.download",
-        targetType: "exam",
-        targetId: exam.id,
-        metadata: { title: exam.title, fileType: kind },
-        reqHeaders: req.headers,
-      }),
-    ]);
+        downloadedAt: nowIso(),
+      });
+      target.downloadCount += 1;
+      target.updatedAt = nowIso();
+    });
+    await logActivity({
+      email,
+      action: "exam.download",
+      targetType: "exam",
+      targetId: exam.id,
+      metadata: { title: exam.title, fileType: kind },
+      reqHeaders: req.headers,
+    });
   }
 
   const safeName = sanitizeDownloadFilename(rawName, `exam-${exam.id}.pdf`);
