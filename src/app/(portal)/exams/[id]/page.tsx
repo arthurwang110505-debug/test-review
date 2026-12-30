@@ -2,13 +2,10 @@ import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronRight } from "lucide-react";
-import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { exams } from "@/db/schema";
 import { requirePageEmail } from "@/lib/auth";
 import { config } from "@/lib/config";
 import { UUID_REGEX } from "@/lib/format";
-import { getExamById, queryExams } from "@/lib/queries";
+import { getExamById, incrementViewCount, queryExams } from "@/lib/queries";
 import { ExamDetailClient } from "@/components/ExamDetailClient";
 
 export const dynamic = "force-dynamic";
@@ -32,11 +29,11 @@ export default async function ExamDetailPage({
   }
 
   // Increment view count quietly
-  await db
-    .update(exams)
-    .set({ viewCount: sql`${exams.viewCount} + 1` })
-    .where(eq(exams.id, exam.id))
-    .catch(() => undefined);
+  try {
+    incrementViewCount(exam.id);
+  } catch {
+    // 計數失敗不影響瀏覽
+  }
 
   const related = await queryExams({
     subjectId: exam.subject.id,

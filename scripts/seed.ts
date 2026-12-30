@@ -1,26 +1,19 @@
-import "dotenv/config";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { PDFDocument, rgb, StandardFonts, type PDFFont } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { eq, sql } from "drizzle-orm";
-import { db, pool } from "./index";
+import { config } from "../src/lib/config";
 import {
-  academicYears,
-  activityLogs,
-  classes,
-  downloads,
-  examCategories,
-  exams,
-  favorites,
-  grades,
-  subjects,
-} from "./schema";
+  createDefaultStore,
+  newId,
+  nowIso,
+  saveStore,
+  storeFilePath,
+  type ExamRecord,
+} from "../src/lib/store";
 
-const STORAGE_DIR = path.resolve(
-  process.cwd(),
-  process.env.STORAGE_LOCAL_DIR || "storage/pdfs"
-);
+const STORAGE_DIR = config.storageLocalDir;
+
 const CJK_FONT_CANDIDATES = [
   "/tmp/cjk.ttf",
   "/tmp/NotoSansTC-Regular.ttf",
@@ -721,125 +714,29 @@ const SAMPLE_EXAMS = [
   },
 ];
 
+
 async function main() {
-  console.log("🚀 開始初始化校內考古題資料庫與示範 PDF...");
+  console.log("🚀 開始初始化檔案資料與示範 PDF（不使用資料庫）...");
   await fs.mkdir(STORAGE_DIR, { recursive: true });
 
-  // 1. Apply RLS SQL
-  try {
-    const rlsSql = await fs.readFile(
-      path.resolve(process.cwd(), "src/db/rls.sql"),
-      "utf8"
-    );
-    await db.execute(sql.raw(rlsSql));
-    console.log("✔ 已套用 PostgreSQL RLS 權限原則");
-  } catch (err) {
-    console.warn("⚠ RLS SQL 套用提示：", (err as Error).message);
-  }
+  const store = createDefaultStore();
+  const gradeMap = new Map(store.grades.map((g) => [g.name, g.id]));
+  const subjectMap = new Map(store.subjects.map((s) => [s.name, s.id]));
+  const categoryMap = new Map(store.categories.map((c) => [c.name, c.id]));
 
-  // 2. 登入不建立帳號：僅以 Email 字串區分收藏 / 下載（@st.fhjh.tp.edu.tw）
   const AUTHOR_EMAIL_SEED = (process.env.AUTHOR_EMAIL || "author@st.fhjh.tp.edu.tw").trim().toLowerCase();
   const DEMO_EMAIL = "student@st.fhjh.tp.edu.tw";
   const DEMO_EMAIL_2 = "another@st.fhjh.tp.edu.tw";
 
-  // 3. Seed Grades
-  const gradeSeeds = [
-    { name: "國一", level: "國中", sortOrder: 1 },
-    { name: "國二", level: "國中", sortOrder: 2 },
-    { name: "國三", level: "國中", sortOrder: 3 },
-    { name: "高一", level: "高中", sortOrder: 4 },
-    { name: "高二", level: "高中", sortOrder: 5 },
-    { name: "高三", level: "高中", sortOrder: 6 },
-  ];
-  await db
-    .insert(grades)
-    .values(gradeSeeds)
-    .onConflictDoNothing({ target: grades.name });
-  const gradeRows = await db.select().from(grades);
-  const gradeMap = new Map(gradeRows.map((g) => [g.name, g.id]));
-
-  // 4. Seed Classes
-  const classNames = ["忠班", "孝班", "仁班", "愛班"];
-  const classValues: { gradeId: number; name: string; sortOrder: number }[] = [];
-  for (const g of gradeRows) {
-    classNames.forEach((cn, idx) => {
-      classValues.push({ gradeId: g.id, name: cn, sortOrder: idx + 1 });
-    });
-  }
-  await db
-    .insert(classes)
-    .values(classValues)
-    .onConflictDoNothing({ target: [classes.gradeId, classes.name] });
-  const classRows = await db.select().from(classes);
-
-  // 5. Seed Subjects
-  const subjectSeeds = [
-    { name: "國文", code: "CHI", color: "rose", sortOrder: 1 },
-    { name: "英文", code: "ENG", color: "blue", sortOrder: 2 },
-    { name: "數學", code: "MATH", color: "indigo", sortOrder: 3 },
-    { name: "自然", code: "SCI", color: "emerald", sortOrder: 4 },
-    { name: "社會", code: "SOC", color: "amber", sortOrder: 5 },
-    { name: "物理", code: "PHY", color: "cyan", sortOrder: 6 },
-    { name: "化學", code: "CHE", color: "violet", sortOrder: 7 },
-    { name: "生物", code: "BIO", color: "teal", sortOrder: 8 },
-    { name: "地理", code: "GEO", color: "orange", sortOrder: 9 },
-    { name: "歷史", code: "HIS", color: "amber", sortOrder: 10 },
-    { name: "公民", code: "CIV", color: "slate", sortOrder: 11 },
-  ];
-  await db
-    .insert(subjects)
-    .values(subjectSeeds)
-    .onConflictDoNothing({ target: subjects.name });
-  const subjectRows = await db.select().from(subjects);
-  const subjectMap = new Map(subjectRows.map((s) => [s.name, s.id]));
-
-  // 6. Seed Exam Categories
-  const categorySeeds = [
-    { name: "第一次段考", sortOrder: 1 },
-    { name: "第二次段考", sortOrder: 2 },
-    { name: "期中考", sortOrder: 3 },
-    { name: "期末考", sortOrder: 4 },
-    { name: "模擬考", sortOrder: 5 },
-    { name: "其他", sortOrder: 6 },
-  ];
-  await db
-    .insert(examCategories)
-    .values(categorySeeds)
-    .onConflictDoNothing({ target: examCategories.name });
-  const categoryRows = await db.select().from(examCategories);
-  const categoryMap = new Map(categoryRows.map((c) => [c.name, c.id]));
-
-  // 7. Seed Academic Years
-  const yearSeeds = [
-    { year: 113, semester: "上學期", label: "113學年度 上學期", isCurrent: true, sortOrder: 1 },
-    { year: 112, semester: "下學期", label: "112學年度 下學期", isCurrent: false, sortOrder: 2 },
-    { year: 112, semester: "上學期", label: "112學年度 上學期", isCurrent: false, sortOrder: 3 },
-    { year: 111, semester: "全學年", label: "111學年度 全學年", isCurrent: false, sortOrder: 4 },
-    { year: 111, semester: "下學期", label: "111學年度 下學期", isCurrent: false, sortOrder: 5 },
-  ];
-  await db
-    .insert(academicYears)
-    .values(yearSeeds)
-    .onConflictDoNothing({ target: academicYears.label });
-
-  // 8. Seed Exams + Generate Real Private PDFs
-  const existingExams = await db
-    .select({ id: exams.id, title: exams.title, questionFileKey: exams.questionFileKey })
-    .from(exams);
-  const existingTitles = new Set(existingExams.map((e) => e.title));
-
   let createdCount = 0;
   for (let i = 0; i < SAMPLE_EXAMS.length; i++) {
     const item = SAMPLE_EXAMS[i];
-    if (existingTitles.has(item.title)) {
-      continue;
-    }
 
     const gradeId = gradeMap.get(item.grade)!;
     const subjectId = subjectMap.get(item.subject)!;
     const categoryId = categoryMap.get(item.category)!;
     const optionalClass =
-      i === 0 ? classRows.find((c) => c.gradeId === gradeId && c.name === "忠班") : null;
+      i === 0 ? store.classes.find((c) => c.gradeId === gradeId && c.name === "忠班") : null;
 
     const slug = `seed-exam-${String(i + 1).padStart(2, "0")}`;
     const qKey = `${item.year}/question/${slug}.pdf`;
@@ -889,7 +786,8 @@ async function main() {
       Date.now() - item.daysAgo * 24 * 60 * 60 * 1000 - i * 3600 * 1000
     );
 
-    await db.insert(exams).values({
+    const record: ExamRecord = {
+      id: newId(),
       title: item.title,
       description: item.description,
       gradeId,
@@ -911,86 +809,57 @@ async function main() {
       downloadCount: item.downloadCount,
       viewCount: item.downloadCount * 2 + 31,
       isVisible: item.isVisible ?? true,
-      createdAt: createdDate,
-      updatedAt: createdDate,
-    });
+      createdAt: createdDate.toISOString(),
+      updatedAt: createdDate.toISOString(),
+    };
+    store.exams.push(record);
     createdCount++;
   }
 
-  // 9. Seed sample favorites & downloads for demo emails (idempotent)
-  const visibleExams = await db
-    .select()
-    .from(exams)
-    .where(eq(exams.isVisible, true))
-    .limit(5);
-
+  const visibleExams = store.exams.filter((e) => e.isVisible);
   if (visibleExams.length >= 3) {
-    await db
-      .insert(favorites)
-      .values([
-        { email: DEMO_EMAIL, examId: visibleExams[0].id },
-        { email: DEMO_EMAIL, examId: visibleExams[1].id },
-        { email: DEMO_EMAIL_2, examId: visibleExams[0].id },
-        { email: DEMO_EMAIL_2, examId: visibleExams[2].id },
-      ])
-      .onConflictDoNothing({ target: [favorites.email, favorites.examId] });
-
-    const existingDownloads = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(downloads);
-    if ((existingDownloads[0]?.count ?? 0) === 0) {
-      await db.insert(downloads).values([
-        {
-          email: DEMO_EMAIL,
-          examId: visibleExams[0].id,
-          fileType: "question",
-          downloadedAt: new Date(Date.now() - 86400000 * 2),
-        },
-        {
-          email: DEMO_EMAIL,
-          examId: visibleExams[0].id,
-          fileType: "answer",
-          downloadedAt: new Date(Date.now() - 86400000 * 1),
-        },
-        {
-          email: DEMO_EMAIL_2,
-          examId: visibleExams[1].id,
-          fileType: "question",
-          downloadedAt: new Date(Date.now() - 3600000 * 5),
-        },
-      ]);
-    }
-  }
-
-  // 10. Seed initial activity log if empty
-  const existingLogs = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(activityLogs);
-  if ((existingLogs[0]?.count ?? 0) === 0) {
-    await db.insert(activityLogs).values([
+    store.favorites.push(
+      { id: newId(), email: DEMO_EMAIL, examId: visibleExams[0].id, createdAt: nowIso() },
+      { id: newId(), email: DEMO_EMAIL, examId: visibleExams[1].id, createdAt: nowIso() },
+      { id: newId(), email: DEMO_EMAIL_2, examId: visibleExams[0].id, createdAt: nowIso() },
+      { id: newId(), email: DEMO_EMAIL_2, examId: visibleExams[2].id, createdAt: nowIso() }
+    );
+    store.downloads.push(
       {
-        email: AUTHOR_EMAIL_SEED,
-        action: "exam.create",
-        targetType: "exam",
-        metadata: { count: SAMPLE_EXAMS.length, note: "系統初始建置匯入示範考卷" },
-        ipAddress: "127.0.0.1",
+        id: newId(), email: DEMO_EMAIL, examId: visibleExams[0].id, fileType: "question",
+        downloadedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
       },
-    ]);
+      {
+        id: newId(), email: DEMO_EMAIL, examId: visibleExams[0].id, fileType: "answer",
+        downloadedAt: new Date(Date.now() - 86400000 * 1).toISOString(),
+      },
+      {
+        id: newId(), email: DEMO_EMAIL_2, examId: visibleExams[1].id, fileType: "question",
+        downloadedAt: new Date(Date.now() - 3600000 * 5).toISOString(),
+      }
+    );
   }
 
-  console.log(
-    `✔ 初始化完成！本次新建 ${createdCount} 份考古題與私有 PDF（總計 ${existingExams.length + createdCount} 份）。`
-  );
+  store.activityLogs.push({
+    id: newId(),
+    email: AUTHOR_EMAIL_SEED,
+    action: "exam.create",
+    targetType: "exam",
+    targetId: null,
+    metadata: { count: SAMPLE_EXAMS.length, note: "系統初始建置匯入示範考卷" },
+    ipAddress: "127.0.0.1",
+    createdAt: nowIso(),
+  });
+
+  saveStore(store);
+
+  console.log(`✔ 初始化完成！新建 ${createdCount} 份考古題與私有 PDF，資料寫入 ${storeFilePath()}`);
   console.log("  登入方式：輸入以 @st.fhjh.tp.edu.tw 結尾的 Email 即可進入（不需密碼、不建立帳號）。");
   console.log(`  網站製作者上傳：以 AUTHOR_EMAIL（${AUTHOR_EMAIL_SEED}）登入後前往 /upload。`);
   console.log("  一般使用者投稿：透過 Google 表單（UPLOAD_FORM_URL）投稿，經製作者審核後上傳。");
 }
 
-main()
-  .catch((err) => {
-    console.error("✖ Seed 失敗：", err);
-    process.exitCode = 1;
-  })
-  .finally(async () => {
-    await pool.end();
-  });
+main().catch((err) => {
+  console.error("✖ Seed 失敗：", err);
+  process.exitCode = 1;
+});

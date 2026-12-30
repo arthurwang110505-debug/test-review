@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { favorites } from "@/db/schema";
 import { logActivity, requireApiEmail } from "@/lib/auth";
 import { UUID_REGEX } from "@/lib/format";
+import { mutateStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -19,9 +17,11 @@ export async function DELETE(
     return NextResponse.json({ error: "無效的考卷編號。" }, { status: 400 });
   }
 
-  await db
-    .delete(favorites)
-    .where(and(eq(favorites.email, email), eq(favorites.examId, examId)));
+  mutateStore((store) => {
+    store.favorites = store.favorites.filter(
+      (f) => !(f.email === email && f.examId === examId)
+    );
+  });
 
   await logActivity({
     email,

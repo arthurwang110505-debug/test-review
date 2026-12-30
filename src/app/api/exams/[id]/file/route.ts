@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { downloads, exams } from "@/db/schema";
 import { logActivity, requireApiEmail, verifyFileToken } from "@/lib/auth";
 import { UUID_REGEX } from "@/lib/format";
 import { getStorage, sanitizeDownloadFilename } from "@/lib/storage";
+import { findExam, mutateStore, newId, nowIso } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -41,8 +39,7 @@ export async function GET(
   }
 
   // 3. Verify exam exists & is publicly visible
-  const rows = await db.select().from(exams).where(eq(exams.id, id)).limit(1);
-  const exam = rows[0];
+  const exam = findExam(id);
   if (!exam || !exam.isVisible) {
     return NextResponse.json({ error: "找不到該份考古題。" }, { status: 404 });
   }
@@ -67,29 +64,29 @@ export async function GET(
     );
   }
 
-  // 4. Record download + atomically increment download count when downloading
+  // 4. Record download + increment download count when downloading
   if (isDownload) {
-    await Promise.all([
-      db.insert(downloads).values({
+    mutateStore((store) => {
+      const target = store.exams.find((e) => e.id === exam.id);
+      if (!target) return;
+      store.downloads.push({
+        id: newId(),
         email,
-        examId: exam.id,
+        examId: target.id,
         fileType: kind,
-      }),
-      db
-        .update(exams)
-        .set({
-          downloadCount: sql`${exams.downloadCount} + 1`,
-        })
-        .where(eq(exams.id, exam.id)),
-      logActivity({
-        email,
-        action: "exam.download",
-        targetType: "exam",
-        targetId: exam.id,
-        metadata: { title: exam.title, fileType: kind },
-        reqHeaders: req.headers,
-      }),
-    ]);
+        downloadedAt: nowIso(),
+      });
+      target.downloadCount += 1;
+      target.updatedAt = nowIso();
+    });
+    await logActivity({
+      email,
+      action: "exam.download",
+      targetType: "exam",
+      targetId: exam.id,
+      metadata: { title: exam.title, fileType: kind },
+      reqHeaders: req.headers,
+    });
   }
 
   const safeName = sanitizeDownloadFilename(rawName, `exam-${exam.id}.pdf`);

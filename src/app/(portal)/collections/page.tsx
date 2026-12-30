@@ -1,15 +1,6 @@
 import React from "react";
-import { and, desc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import {
-  downloads,
-  examCategories,
-  exams,
-  favorites,
-  grades,
-  subjects,
-} from "@/db/schema";
 import { requirePageEmail } from "@/lib/auth";
+import { listDownloadRows, listFavoriteRows } from "@/lib/queries";
 import { CollectionsClient } from "@/components/CollectionsClient";
 
 export const dynamic = "force-dynamic";
@@ -23,46 +14,8 @@ export default async function CollectionsPage({
   const sp = await searchParams;
   const initialTab = sp.tab === "downloads" ? "downloads" : "favorites";
 
-  const [favRows, dlRows] = await Promise.all([
-    db
-      .select({
-        favoriteId: favorites.id,
-        favoritedAt: favorites.createdAt,
-        exam: exams,
-        grade: { id: grades.id, name: grades.name },
-        subject: { id: subjects.id, name: subjects.name, color: subjects.color },
-        category: { id: examCategories.id, name: examCategories.name },
-      })
-      .from(favorites)
-      .innerJoin(exams, eq(favorites.examId, exams.id))
-      .innerJoin(grades, eq(exams.gradeId, grades.id))
-      .innerJoin(subjects, eq(exams.subjectId, subjects.id))
-      .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
-      .where(and(eq(favorites.email, email), eq(exams.isVisible, true)))
-      .orderBy(desc(favorites.createdAt)),
-    db
-      .select({
-        id: downloads.id,
-        fileType: downloads.fileType,
-        downloadedAt: downloads.downloadedAt,
-        examId: exams.id,
-        examTitle: exams.title,
-        academicYear: exams.academicYear,
-        semester: exams.semester,
-        gradeName: grades.name,
-        subjectName: subjects.name,
-        subjectColor: subjects.color,
-        categoryName: examCategories.name,
-      })
-      .from(downloads)
-      .innerJoin(exams, eq(downloads.examId, exams.id))
-      .innerJoin(grades, eq(exams.gradeId, grades.id))
-      .innerJoin(subjects, eq(exams.subjectId, subjects.id))
-      .innerJoin(examCategories, eq(exams.categoryId, examCategories.id))
-      .where(eq(downloads.email, email))
-      .orderBy(desc(downloads.downloadedAt))
-      .limit(100),
-  ]);
+  const favRows = listFavoriteRows(email);
+  const dlRows = listDownloadRows(email);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
@@ -79,7 +32,7 @@ export default async function CollectionsPage({
         initialTab={initialTab}
         initialFavorites={favRows.map((r) => ({
           favoriteId: r.favoriteId,
-          favoritedAt: r.favoritedAt.toISOString(),
+          favoritedAt: r.favoritedAt,
           id: r.exam.id,
           title: r.exam.title,
           academicYear: r.exam.academicYear,
@@ -87,14 +40,23 @@ export default async function CollectionsPage({
           hasAnswer: r.exam.hasAnswer,
           pageCount: r.exam.pageCount,
           downloadCount: r.exam.downloadCount,
-          createdAt: r.exam.createdAt.toISOString(),
-          grade: r.grade,
+          createdAt: r.exam.createdAt,
+          grade: { id: r.grade.id, name: r.grade.name },
           subject: r.subject,
           category: r.category,
         }))}
         initialDownloads={dlRows.map((d) => ({
-          ...d,
-          downloadedAt: d.downloadedAt.toISOString(),
+          id: d.id,
+          fileType: d.fileType,
+          downloadedAt: d.downloadedAt,
+          examId: d.examId,
+          examTitle: d.examTitle,
+          academicYear: d.academicYear,
+          semester: d.semester,
+          gradeName: d.gradeName,
+          subjectName: d.subjectName,
+          subjectColor: d.subjectColor,
+          categoryName: d.categoryName,
         }))}
       />
     </div>

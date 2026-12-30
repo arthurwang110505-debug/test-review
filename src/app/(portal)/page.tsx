@@ -14,9 +14,6 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
-import { downloads, exams, favorites } from "@/db/schema";
 import { isAuthorEmail, requirePageEmail } from "@/lib/auth";
 import { config } from "@/lib/config";
 import {
@@ -25,7 +22,7 @@ import {
   getGreeting,
   getSubjectColor,
 } from "@/lib/format";
-import { getTaxonomies, queryExams } from "@/lib/queries";
+import { countVisibleExams, getEmailCounts, getTaxonomies, queryExams } from "@/lib/queries";
 import { ExamCard } from "@/components/ExamCard";
 
 export const dynamic = "force-dynamic";
@@ -41,37 +38,16 @@ export default async function HomePage({
   const sp = await searchParams;
   const alertMsg = sp.error ? AUTH_ERROR_MESSAGES[sp.error] || null : null;
 
-  const [
-    taxonomies,
-    latestResult,
-    popularResult,
-    updatedResult,
-    userCounts,
-    totalVisible,
-  ] = await Promise.all([
-    getTaxonomies(true),
-    queryExams({ sort: "newest", pageSize: 6, email }),
-    queryExams({ sort: "popular", pageSize: 5, email }),
-    queryExams({ sort: "updated", pageSize: 5, email }),
-    Promise.all([
-      db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(favorites)
-        .where(eq(favorites.email, email)),
-      db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(downloads)
-        .where(eq(downloads.email, email)),
-    ]),
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(exams)
-      .where(eq(exams.isVisible, true)),
-  ]);
+  const [taxonomies, latestResult, popularResult, updatedResult] =
+    await Promise.all([
+      getTaxonomies(true),
+      queryExams({ sort: "newest", pageSize: 6, email }),
+      queryExams({ sort: "popular", pageSize: 5, email }),
+      queryExams({ sort: "updated", pageSize: 5, email }),
+    ]);
 
-  const favCount = userCounts[0][0]?.count ?? 0;
-  const downloadCount = userCounts[1][0]?.count ?? 0;
-  const visibleExamCount = totalVisible[0]?.count ?? 0;
+  const { favoriteCount: favCount, downloadCount } = getEmailCounts(email);
+  const visibleExamCount = countVisibleExams();
 
   const gradesWithCounts = taxonomies.grades as ((typeof taxonomies.grades)[number] & {
     examCount: number;

@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/db";
-import { exams } from "@/db/schema";
+import { mutateStore, newId, nowIso, type ExamRecord } from "@/lib/store";
 import { logActivity, requireApiAuthor } from "@/lib/auth";
 import { config } from "@/lib/config";
 import { getPdfPageCount } from "@/lib/pdf-utils";
@@ -121,32 +120,38 @@ export async function POST(req: Request) {
   }
 
   try {
-    const inserted = await db
-      .insert(exams)
-      .values({
-        title: parsed.data.title,
-        description: parsed.data.description || null,
-        gradeId: parsed.data.gradeId,
-        classId: parsed.data.classId,
-        subjectId: parsed.data.subjectId,
-        categoryId: parsed.data.categoryId,
-        academicYear: parsed.data.academicYear,
-        semester: parsed.data.semester,
-        questionFileKey: qKey,
-        questionFileName: questionFile.name || `${parsed.data.title}.pdf`,
-        questionFileSize: qBuffer.byteLength,
-        answerFileKey: aKey,
-        answerFileName: aName,
-        answerFileSize: aSize,
-        hasAnswer: Boolean(aKey),
-        pageCount: qPages,
-        answerPageCount: aPages,
-        uploaderEmail: email,
-        isVisible: parsed.data.isVisible,
-      })
-      .returning();
+    const ts = nowIso();
+    const created: ExamRecord = {
+      id: newId(),
+      title: parsed.data.title,
+      description: parsed.data.description || null,
+      gradeId: parsed.data.gradeId,
+      classId: parsed.data.classId,
+      subjectId: parsed.data.subjectId,
+      categoryId: parsed.data.categoryId,
+      academicYear: parsed.data.academicYear,
+      semester: parsed.data.semester,
+      questionFileKey: qKey,
+      questionFileName: questionFile.name || `${parsed.data.title}.pdf`,
+      questionFileSize: qBuffer.byteLength,
+      answerFileKey: aKey,
+      answerFileName: aName,
+      answerFileSize: aSize,
+      hasAnswer: Boolean(aKey),
+      pageCount: qPages,
+      answerPageCount: aPages,
+      uploaderEmail: email,
+      downloadCount: 0,
+      viewCount: 0,
+      isVisible: parsed.data.isVisible,
+      createdAt: ts,
+      updatedAt: ts,
+    };
 
-    const created = inserted[0];
+    mutateStore((store) => {
+      store.exams.push(created);
+    });
+
     await logActivity({
       email,
       action: "exam.create",

@@ -2,8 +2,7 @@ import crypto from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
-import { db } from "@/db";
-import { activityLogs } from "@/db/schema";
+import { appendActivity } from "./store";
 import { config } from "./config";
 
 /**
@@ -198,7 +197,7 @@ export async function requireApiAuthor(): Promise<
 }
 
 // ---------------------------------------------------------------------------
-// 活動紀錄（僅供伺服器端簡易留痕；無後台檢視頁面）
+// 活動紀錄（僅留痕於 JSON store；無後台檢視頁面）
 // ---------------------------------------------------------------------------
 
 export async function logActivity(params: {
@@ -221,7 +220,7 @@ export async function logActivity(params: {
         ip = "system";
       }
     }
-    await db.insert(activityLogs).values({
+    appendActivity({
       email: params.email ? normalizeEmail(params.email) : null,
       action: params.action,
       targetType: params.targetType ?? null,

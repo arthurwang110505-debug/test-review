@@ -57,6 +57,16 @@ export const config = {
     fallbackDevSecret,
   emailCookieName: "fhjh_exam_email",
   emailCookieTtlDays: Number(process.env.EMAIL_COOKIE_TTL_DAYS || "30"),
+  /**
+   * JSON 資料檔目錄（不使用資料庫）：
+   * - 一般環境：專案下的 storage/data（內含 store.json）
+   * - Vercel 等 serverless：改到系統暫存目錄（暫存性質，重新部署會重置）
+   */
+  dataDir: process.env.DATA_DIR
+    ? path.resolve(/*turbopackIgnore: true*/ process.cwd(), process.env.DATA_DIR)
+    : process.env.VERCEL
+      ? path.join(os.tmpdir(), "campus-exam-data")
+      : path.resolve(/*turbopackIgnore: true*/ process.cwd(), "storage/data"),
   storageDriver: (process.env.STORAGE_DRIVER || "local") as "local" | "s3",
   // 本機私有儲存目錄：
   // - 一般環境：專案下的 storage/pdfs（絕不放於 public/）

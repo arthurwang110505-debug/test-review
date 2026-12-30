@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import { exams } from "@/db/schema";
 import { requireApiEmail, signFileToken } from "@/lib/auth";
 import { UUID_REGEX } from "@/lib/format";
+import { findExam } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -39,8 +37,7 @@ export async function POST(
 
   const { kind, download } = parsedBody.data;
 
-  const rows = await db.select().from(exams).where(eq(exams.id, id)).limit(1);
-  const exam = rows[0];
+  const exam = findExam(id);
   if (!exam || !exam.isVisible) {
     return NextResponse.json({ error: "找不到該份考古題。" }, { status: 404 });
   }
