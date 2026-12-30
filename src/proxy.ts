@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 // 與 src/lib/config.ts 的 emailCookieName 保持一致
-// （Middleware 在 Edge Runtime 無法使用 Node crypto 做 HMAC 驗證，
+// （Proxy 僅快速檢查 Cookie 是否存在且格式看似正確，不使用 Node crypto 做 HMAC 驗證；
 //   這裡僅快速檢查 Cookie 是否存在且格式看似正確；
 //   實際簽名與網域驗證由 src/lib/auth.ts 的 getCurrentEmail() 負責。）
 const EMAIL_COOKIE_NAME = "fhjh_exam_email";
@@ -23,7 +23,7 @@ function isPublicPath(pathname: string): boolean {
   );
 }
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (isPublicPath(pathname)) {

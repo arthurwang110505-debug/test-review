@@ -122,6 +122,10 @@ npm run start    # 正式啟動
 
 ### 方式二：雲端無伺服器部署（Vercel / Railway / Fly.io + 受管 PostgreSQL + Cloudflare R2 / AWS S3）
 
+若部署於無持久化磁碟的無伺服器平台，請注意：
+
+0. **環境變數需設定在部署平台（以 Vercel 為例：Project Settings → Environment Variables）**：`DATABASE_URL`、`AUTHOR_EMAIL`、`UPLOAD_FORM_URL`、`SESSION_SECRET`、`ALLOWED_SCHOOL_DOMAIN="st.fhjh.tp.edu.tw"`。建置階段（`next build`）不需要 `DATABASE_URL` 即可完成，但執行期查詢需要；未設定時頁面會顯示明確的 `DATABASE_URL is required` 錯誤。`STORAGE_DRIVER=local` 在 Vercel 上會自動改寫至 `/tmp/campus-exam-pdfs`（暫存，實例回收後檔案會消失），僅適合示範，正式使用請依下方實作 S3/R2。
+
 若部署於無持久化磁碟的無伺服器平台，請勿使用本機 `storage/pdfs/`：
 
 1. 建立**私有**（禁止公開讀取）的 Cloudflare R2 或 AWS S3 Bucket。

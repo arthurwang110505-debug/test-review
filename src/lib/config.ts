@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 
 const fallbackDevSecret =
@@ -57,10 +58,15 @@ export const config = {
   emailCookieName: "fhjh_exam_email",
   emailCookieTtlDays: Number(process.env.EMAIL_COOKIE_TTL_DAYS || "30"),
   storageDriver: (process.env.STORAGE_DRIVER || "local") as "local" | "s3",
-  storageLocalDir: path.resolve(
-    process.cwd(),
-    process.env.STORAGE_LOCAL_DIR || "storage/pdfs"
-  ),
+  // 本機私有儲存目錄：
+  // - 一般環境：專案下的 storage/pdfs（絕不放於 public/）
+  // - Vercel 等 serverless 環境：檔案系統僅 /tmp 可寫，改用系統暫存目錄
+  //   （注意：/tmp 內的檔案在實例回收後即消失，正式大量檔案請改用 S3/R2，見 README）
+  storageLocalDir: process.env.STORAGE_LOCAL_DIR
+    ? path.resolve(/*turbopackIgnore: true*/ process.cwd(), process.env.STORAGE_LOCAL_DIR)
+    : process.env.VERCEL
+      ? path.join(os.tmpdir(), "campus-exam-pdfs")
+      : path.resolve(/*turbopackIgnore: true*/ process.cwd(), "storage/pdfs"),
   maxPdfSizeBytes:
     Number(process.env.MAX_PDF_SIZE_MB || "25") * 1024 * 1024,
   signedUrlTtlSeconds: Number(process.env.SIGNED_URL_TTL_SECONDS || "300"),
